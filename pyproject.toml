@@ -55,6 +55,11 @@ anthropic = [
     "anthropic>=0.18.0",
 ]
 
+# Auto-instrumentation for LlamaIndex
+llamaindex = [
+    "llama-index-core>=0.10.0",
+]
+
 # Local mode with embedded server and UI
 local = [
     "fastapi>=0.104.0",
@@ -84,7 +89,7 @@ dev = [
 
 # All optional dependencies
 all = [
-    "meerkat-ai[langchain,langgraph,openai,anthropic,local,cli]",
+    "meerkat-ai[langchain,langgraph,openai,anthropic,llamaindex,local,cli]",
 ]
 
 [project.urls]
