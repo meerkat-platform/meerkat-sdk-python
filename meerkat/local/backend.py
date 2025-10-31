@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,6 +21,14 @@ class LocalBackend:
     Stores all traces, spans, and metadata in a local SQLite database
     at ~/.meerkat/meerkat.db
     """
+
+    _ALLOWED_TRACE_UPDATE_COLUMNS = {
+        "output_data",
+        "error",
+        "updated_at",
+        "duration_ms",
+    }
+    _ALLOWED_SPAN_UPDATE_COLUMNS = {"output_data"}
 
     def __init__(
         self,
@@ -179,9 +187,14 @@ class LocalBackend:
                     updates = []
                     values = []
 
+                    # Handle metadata separately for merging
+                    metadata_update = updates_dict.pop("metadata", None)
+
+                    # Sanitize columns and build query
                     for key, value in updates_dict.items():
-                        updates.append(f"{key} = ?")
-                        values.append(value)
+                        if key in self._ALLOWED_TRACE_UPDATE_COLUMNS:
+                            updates.append(f"{key} = ?")
+                            values.append(value)
 
                     if updates:
                         values.append(trace_id)
@@ -189,6 +202,19 @@ class LocalBackend:
                             f"UPDATE traces SET {', '.join(updates)} WHERE id = ?",
                             values,
                         )
+
+                    # Merge and update metadata
+                    if metadata_update:
+                        cursor.execute("SELECT metadata FROM traces WHERE id = ?", (trace_id,))
+                        row = cursor.fetchone()
+                        existing_metadata = json.loads(row[0]) if row and row[0] else {}
+                        new_metadata = json.loads(metadata_update)
+                        existing_metadata.update(new_metadata)
+                        cursor.execute(
+                            "UPDATE traces SET metadata = ? WHERE id = ?",
+                            (json.dumps(existing_metadata), trace_id),
+                        )
+
                 elif operation_type == "add_span":
                     span_id, trace_id, name, span_type, input_data, output_data, metadata, created_at = args
                     cursor.execute(
@@ -212,15 +238,32 @@ class LocalBackend:
                     updates = []
                     values = []
 
+                    # Handle metadata separately for merging
+                    metadata_update = updates_dict.pop("metadata", None)
+
+                    # Sanitize columns and build query
                     for key, value in updates_dict.items():
-                        updates.append(f"{key} = ?")
-                        values.append(value)
+                        if key in self._ALLOWED_SPAN_UPDATE_COLUMNS:
+                            updates.append(f"{key} = ?")
+                            values.append(value)
 
                     if updates:
                         values.append(span_id)
                         cursor.execute(
                             f"UPDATE spans SET {', '.join(updates)} WHERE id = ?",
                             values,
+                        )
+
+                    # Merge and update metadata
+                    if metadata_update:
+                        cursor.execute("SELECT metadata FROM spans WHERE id = ?", (span_id,))
+                        row = cursor.fetchone()
+                        existing_metadata = json.loads(row[0]) if row and row[0] else {}
+                        new_metadata = json.loads(metadata_update)
+                        existing_metadata.update(new_metadata)
+                        cursor.execute(
+                            "UPDATE spans SET metadata = ? WHERE id = ?",
+                            (json.dumps(existing_metadata), span_id),
                         )
 
             # Commit all operations at once
@@ -259,7 +302,7 @@ class LocalBackend:
     ) -> str:
         """Create a new trace."""
         trace_id = str(uuid.uuid4())
-        now = datetime.utcnow().isoformat()
+        now = datetime.now(timezone.utc).isoformat()
 
         # Add to buffer
         with self._buffer_lock:
@@ -284,7 +327,7 @@ class LocalBackend:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Update an existing trace."""
-        now = datetime.utcnow().isoformat()
+        now = datetime.now(timezone.utc).isoformat()
 
         # Build updates dictionary
         updates_dict: Dict[str, Any] = {}
@@ -296,8 +339,6 @@ class LocalBackend:
             updates_dict["error"] = error
 
         if metadata is not None:
-            # Note: Metadata merging is deferred to flush time
-            # For now, we store the raw metadata JSON
             updates_dict["metadata"] = json.dumps(metadata)
 
         updates_dict["updated_at"] = now
@@ -326,7 +367,7 @@ class LocalBackend:
     ) -> str:
         """Add a span to a trace."""
         span_id = str(uuid.uuid4())
-        now = datetime.utcnow().isoformat()
+        now = datetime.now(timezone.utc).isoformat()
 
         # Add to buffer
         with self._buffer_lock:
@@ -357,7 +398,6 @@ class LocalBackend:
             updates_dict["output_data"] = json.dumps(output_data)
 
         if metadata is not None:
-            # Note: Metadata merging is deferred to flush time
             updates_dict["metadata"] = json.dumps(metadata)
 
         if not updates_dict:
@@ -409,6 +449,7 @@ class LocalBackend:
             "spans": [
                 {
                     "id": span["id"],
+                    "trace_id": span["trace_id"],
                     "name": span["name"],
                     "span_type": span["span_type"],
                     "input_data": json.loads(span["input_data"]) if span["input_data"] else None,
