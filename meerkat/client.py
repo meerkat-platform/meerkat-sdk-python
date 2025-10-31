@@ -109,6 +109,15 @@ class MeerkatClient:
         except ImportError:
             pass
 
+        # Try to import and setup LlamaIndex
+        try:
+            from meerkat.auto import llamaindex
+
+            llamaindex.setup(self)
+            print("   ✓ LlamaIndex auto-instrumentation enabled")
+        except ImportError:
+            pass
+
     def trace(
         self,
         name: str,
