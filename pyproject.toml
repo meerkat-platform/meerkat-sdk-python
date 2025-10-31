@@ -172,6 +172,7 @@ asyncio_mode = "auto"
 [tool.coverage.run]
 source = ["meerkat"]
 omit = ["tests/*", "**/__pycache__/*"]
+relative_files = true
 
 [tool.coverage.report]
 exclude_lines = [
