@@ -42,9 +42,7 @@ class MeerkatClient:
         # Try to get from environment if not provided
         self.api_key = api_key or os.environ.get("MEERKAT_API_KEY")
         self.project_id = project_id or os.environ.get("MEERKAT_PROJECT_ID", "default")
-        self.base_url = base_url or os.environ.get(
-            "MEERKAT_BASE_URL", "https://api.meerkat.dev"
-        )
+        self.base_url = base_url or os.environ.get("MEERKAT_BASE_URL", "https://api.meerkat.dev")
 
         # Determine mode: local if no API key OR if explicitly forced
         self.is_local = local or (self.api_key is None)

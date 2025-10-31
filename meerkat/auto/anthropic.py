@@ -60,19 +60,25 @@ def setup(client: "MeerkatClient") -> None:
 
                     # Extract response data
                     output_data = {
-                        "content": [
-                            (
-                                block.text
-                                if hasattr(block, "text")
-                                else block.model_dump() if hasattr(block, "model_dump") else block
-                            )
-                            for block in response.content
-                        ]
-                        if hasattr(response, "content")
-                        else None,
-                        "stop_reason": response.stop_reason
-                        if hasattr(response, "stop_reason")
-                        else None,
+                        "content": (
+                            [
+                                (
+                                    block.text
+                                    if hasattr(block, "text")
+                                    else (
+                                        block.model_dump()
+                                        if hasattr(block, "model_dump")
+                                        else block
+                                    )
+                                )
+                                for block in response.content
+                            ]
+                            if hasattr(response, "content")
+                            else None
+                        ),
+                        "stop_reason": (
+                            response.stop_reason if hasattr(response, "stop_reason") else None
+                        ),
                         "role": response.role if hasattr(response, "role") else None,
                     }
 
@@ -118,23 +124,25 @@ def setup(client: "MeerkatClient") -> None:
                         response = await original_async_create(self, *args, **kwargs)
 
                         output_data = {
-                            "content": [
-                                (
-                                    block.text
-                                    if hasattr(block, "text")
-                                    else (
-                                        block.model_dump()
-                                        if hasattr(block, "model_dump")
-                                        else block
+                            "content": (
+                                [
+                                    (
+                                        block.text
+                                        if hasattr(block, "text")
+                                        else (
+                                            block.model_dump()
+                                            if hasattr(block, "model_dump")
+                                            else block
+                                        )
                                     )
-                                )
-                                for block in response.content
-                            ]
-                            if hasattr(response, "content")
-                            else None,
-                            "stop_reason": response.stop_reason
-                            if hasattr(response, "stop_reason")
-                            else None,
+                                    for block in response.content
+                                ]
+                                if hasattr(response, "content")
+                                else None
+                            ),
+                            "stop_reason": (
+                                response.stop_reason if hasattr(response, "stop_reason") else None
+                            ),
                         }
 
                         metadata = {}

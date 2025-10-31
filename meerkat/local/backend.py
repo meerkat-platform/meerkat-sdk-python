@@ -3,7 +3,6 @@ Local Backend - SQLite-based storage for local mode.
 """
 
 import json
-import os
 import sqlite3
 import uuid
 from datetime import datetime
@@ -83,12 +82,8 @@ class LocalBackend:
         )
 
         # Create indexes
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_traces_project ON traces (project_id)"
-        )
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_traces_created ON traces (created_at DESC)"
-        )
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_traces_project ON traces (project_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_traces_created ON traces (created_at DESC)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans (trace_id)")
 
         self.conn.commit()
@@ -236,12 +231,8 @@ class LocalBackend:
                     "id": span["id"],
                     "name": span["name"],
                     "span_type": span["span_type"],
-                    "input_data": json.loads(span["input_data"])
-                    if span["input_data"]
-                    else None,
-                    "output_data": json.loads(span["output_data"])
-                    if span["output_data"]
-                    else None,
+                    "input_data": json.loads(span["input_data"]) if span["input_data"] else None,
+                    "output_data": json.loads(span["output_data"]) if span["output_data"] else None,
                     "metadata": json.loads(span["metadata"]) if span["metadata"] else {},
                     "created_at": span["created_at"],
                 }
@@ -276,9 +267,7 @@ class LocalBackend:
                 "project_id": row["project_id"],
                 "name": row["name"],
                 "input_data": json.loads(row["input_data"]) if row["input_data"] else None,
-                "output_data": json.loads(row["output_data"])
-                if row["output_data"]
-                else None,
+                "output_data": json.loads(row["output_data"]) if row["output_data"] else None,
                 "error": row["error"],
                 "metadata": json.loads(row["metadata"]) if row["metadata"] else {},
                 "tags": json.loads(row["tags"]) if row["tags"] else [],

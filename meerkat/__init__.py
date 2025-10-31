@@ -1,7 +1,7 @@
 """
 Meerkat SDK - Observability for LLM applications and AI agents.
 
-Always watching your agents. >Š
+Always watching your agents. >ÂŠ
 """
 
 from typing import Any, Callable, Optional

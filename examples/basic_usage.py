@@ -67,9 +67,9 @@ def langchain_example():
     pip install meerkat-ai[langchain]
     """
     try:
-        from langchain.prompts import PromptTemplate
         from langchain.chains import LLMChain
         from langchain.llms.fake import FakeListLLM
+        from langchain.prompts import PromptTemplate
 
         # Create a simple chain
         prompt = PromptTemplate(
@@ -100,8 +100,9 @@ def langgraph_example():
     pip install meerkat-ai[langgraph]
     """
     try:
-        from langgraph.graph import StateGraph, END
         from typing import TypedDict
+
+        from langgraph.graph import END, StateGraph
 
         # Define state
         class State(TypedDict):

@@ -4,8 +4,7 @@ Pytest configuration and fixtures for Meerkat tests.
 
 import os
 import tempfile
-from pathlib import Path
-from typing import Generator
+from collections.abc import Generator
 
 import pytest
 
@@ -27,10 +26,14 @@ def temp_db_path() -> Generator[str, None, None]:
 
 @pytest.fixture
 def clean_meerkat_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Clean Meerkat environment variables."""
+    """Clean Meerkat environment variables and set dummy API keys for testing."""
     monkeypatch.delenv("MEERKAT_API_KEY", raising=False)
     monkeypatch.delenv("MEERKAT_PROJECT_ID", raising=False)
     monkeypatch.delenv("MEERKAT_BASE_URL", raising=False)
+
+    # Set dummy API keys for auto-instrumentation setup
+    monkeypatch.setenv("OPENAI_API_KEY", "test-dummy-key-for-testing")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-dummy-key-for-testing")
 
 
 @pytest.fixture(autouse=True)

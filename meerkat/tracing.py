@@ -4,8 +4,9 @@ Meerkat Tracing - Decorators and context managers for tracing.
 
 import functools
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Generator, List, Optional, TypeVar, cast
+from typing import Any, Callable, Dict, List, Optional, TypeVar, cast
 
 F = TypeVar("F", bound=Callable[..., Any])
 

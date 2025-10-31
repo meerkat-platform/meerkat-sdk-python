@@ -56,12 +56,14 @@ def setup(client: "MeerkatClient") -> None:
                     # Extract response data
                     if hasattr(response, "choices"):
                         output_data = {
-                            "message": response.choices[0].message.model_dump()
-                            if response.choices
-                            else None,
-                            "finish_reason": response.choices[0].finish_reason
-                            if response.choices
-                            else None,
+                            "message": (
+                                response.choices[0].message.model_dump()
+                                if response.choices
+                                else None
+                            ),
+                            "finish_reason": (
+                                response.choices[0].finish_reason if response.choices else None
+                            ),
                         }
 
                         # Calculate token usage and cost
@@ -114,9 +116,9 @@ def setup(client: "MeerkatClient") -> None:
                     if hasattr(response, "choices"):
                         output_data = {
                             "text": response.choices[0].text if response.choices else None,
-                            "finish_reason": response.choices[0].finish_reason
-                            if response.choices
-                            else None,
+                            "finish_reason": (
+                                response.choices[0].finish_reason if response.choices else None
+                            ),
                         }
 
                         metadata = {}
