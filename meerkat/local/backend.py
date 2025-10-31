@@ -201,6 +201,46 @@ class LocalBackend:
 
         return span_id
 
+    def update_span(
+        self,
+        span_id: str,
+        output_data: Any = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Update an existing span."""
+        updates: List[str] = []
+        values: List[Any] = []
+
+        if output_data is not None:
+            updates.append("output_data = ?")
+            values.append(json.dumps(output_data))
+
+        if metadata is not None:
+            # Get existing metadata and merge
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT metadata FROM spans WHERE id = ?", (span_id,))
+            row = cursor.fetchone()
+            if row and row["metadata"]:
+                existing_metadata = json.loads(row["metadata"])
+                existing_metadata.update(metadata)
+                updates.append("metadata = ?")
+                values.append(json.dumps(existing_metadata))
+            else:
+                updates.append("metadata = ?")
+                values.append(json.dumps(metadata))
+
+        if not updates:
+            return
+
+        values.append(span_id)
+
+        cursor = self.conn.cursor()
+        cursor.execute(
+            f"UPDATE spans SET {', '.join(updates)} WHERE id = ?",
+            values,
+        )
+        self.conn.commit()
+
     def get_trace(self, trace_id: str) -> Dict[str, Any]:
         """Retrieve a trace by ID."""
         cursor = self.conn.cursor()

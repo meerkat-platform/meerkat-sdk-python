@@ -35,6 +35,7 @@ def setup(client: "MeerkatClient") -> None:
             def __init__(self, meerkat_client: "MeerkatClient"):
                 self.client = meerkat_client
                 self.trace_stack: list[str] = []
+                self.span_stack: list[str] = []
 
             def on_chain_start(
                 self, serialized: dict[str, Any], inputs: dict[str, Any], **kwargs: Any
@@ -66,18 +67,39 @@ def setup(client: "MeerkatClient") -> None:
                 """Called when LLM starts."""
                 if self.trace_stack:
                     parent_trace = self.trace_stack[-1]
-                    self.client.add_span(
+                    span_id = self.client.add_span(
                         trace_id=parent_trace,
                         name="llm_call",
                         span_type="llm",
                         input_data={"prompts": prompts},
                         metadata=serialized,
                     )
+                    self.span_stack.append(span_id)
 
             def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
                 """Called when LLM ends."""
-                # TODO: Update span with response and token counts
-                pass
+                if self.span_stack:
+                    span_id = self.span_stack.pop()
+
+                    # Extract response text from generations
+                    output_data = {
+                        "generations": [
+                            [gen.text for gen in generation]
+                            for generation in response.generations
+                        ]
+                    }
+
+                    # Extract token usage if available
+                    metadata = {}
+                    if hasattr(response, "llm_output") and response.llm_output:
+                        if "token_usage" in response.llm_output:
+                            metadata["token_usage"] = response.llm_output["token_usage"]
+
+                    self.client.update_span(
+                        span_id=span_id,
+                        output_data=output_data,
+                        metadata=metadata if metadata else None,
+                    )
 
             def on_tool_start(
                 self, serialized: dict[str, Any], input_str: str, **kwargs: Any
@@ -86,17 +108,22 @@ def setup(client: "MeerkatClient") -> None:
                 if self.trace_stack:
                     parent_trace = self.trace_stack[-1]
                     tool_name = serialized.get("name", "tool")
-                    self.client.add_span(
+                    span_id = self.client.add_span(
                         trace_id=parent_trace,
                         name=f"tool.{tool_name}",
                         span_type="tool",
                         input_data=input_str,
                     )
+                    self.span_stack.append(span_id)
 
             def on_tool_end(self, output: str, **kwargs: Any) -> None:
                 """Called when a tool ends."""
-                # TODO: Update span with output
-                pass
+                if self.span_stack:
+                    span_id = self.span_stack.pop()
+                    self.client.update_span(
+                        span_id=span_id,
+                        output_data={"output": output},
+                    )
 
             def on_agent_action(self, action: Any, **kwargs: Any) -> None:
                 """Called when agent takes an action."""
@@ -142,4 +169,4 @@ def setup(client: "MeerkatClient") -> None:
         raise ImportError(
             f"Failed to setup LangChain auto-instrumentation: {e}. "
             "Install with: pip install 'meerkat-ai[langchain]'"
-        )
+        ) from e

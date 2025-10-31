@@ -89,6 +89,16 @@ class CloudBackend:
         # TODO: Implement HTTP POST to /v1/traces/{trace_id}/spans
         raise NotImplementedError("Cloud backend not yet implemented")
 
+    def update_span(
+        self,
+        span_id: str,
+        output_data: Any = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Update an existing span via API."""
+        # TODO: Implement HTTP PATCH to /v1/spans/{span_id}
+        raise NotImplementedError("Cloud backend not yet implemented")
+
     def get_trace(self, trace_id: str) -> Dict[str, Any]:
         """Retrieve a trace by ID via API."""
         # TODO: Implement HTTP GET to /v1/traces/{trace_id}

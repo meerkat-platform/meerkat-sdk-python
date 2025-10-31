@@ -184,6 +184,26 @@ class MeerkatClient:
             metadata=metadata,
         )
 
+    def update_span(
+        self,
+        span_id: str,
+        output_data: Any = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """
+        Update an existing span.
+
+        Args:
+            span_id: Span ID to update.
+            output_data: Span output data.
+            metadata: Optional metadata to merge with existing.
+        """
+        self.backend.update_span(
+            span_id=span_id,
+            output_data=output_data,
+            metadata=metadata,
+        )
+
     def get_trace(self, trace_id: str) -> Dict[str, Any]:
         """
         Retrieve a trace by ID.
