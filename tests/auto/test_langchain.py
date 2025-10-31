@@ -62,7 +62,16 @@ class TestMeerkatCallbackHandler:
         client = Mock()
         client.trace = Mock(return_value="trace-123")
         client.update_trace = Mock()
-        client.add_span = Mock()
+
+        # Mock add_span to return sequential span IDs
+        span_counter = [0]
+
+        def mock_add_span(*args, **kwargs):
+            span_counter[0] += 1
+            return f"span-{span_counter[0]}"
+
+        client.add_span = Mock(side_effect=mock_add_span)
+        client.update_span = Mock()
         return client
 
     @pytest.fixture
@@ -95,6 +104,7 @@ class TestMeerkatCallbackHandler:
                 def __init__(self, client):
                     self.client = client
                     self.trace_stack = []
+                    self.span_stack = []
 
                 def on_chain_start(self, serialized, inputs, **kwargs):
                     chain_name = serialized.get("name", "chain")
@@ -118,23 +128,51 @@ class TestMeerkatCallbackHandler:
                 def on_llm_start(self, serialized, prompts, **kwargs):
                     if self.trace_stack:
                         parent_trace = self.trace_stack[-1]
-                        self.client.add_span(
+                        span_id = self.client.add_span(
                             trace_id=parent_trace,
                             name="llm_call",
                             span_type="llm",
                             input_data={"prompts": prompts},
                             metadata=serialized,
                         )
+                        self.span_stack.append(span_id)
+
+                def on_llm_end(self, response, **kwargs):
+                    if self.span_stack:
+                        span_id = self.span_stack.pop()
+                        output_data = {
+                            "generations": [
+                                [gen.text for gen in generation] for generation in response.generations
+                            ]
+                        }
+                        metadata = {}
+                        if hasattr(response, "llm_output") and response.llm_output:
+                            if "token_usage" in response.llm_output:
+                                metadata["token_usage"] = response.llm_output["token_usage"]
+                        self.client.update_span(
+                            span_id=span_id,
+                            output_data=output_data,
+                            metadata=metadata if metadata else None,
+                        )
 
                 def on_tool_start(self, serialized, input_str, **kwargs):
                     if self.trace_stack:
                         parent_trace = self.trace_stack[-1]
                         tool_name = serialized.get("name", "tool")
-                        self.client.add_span(
+                        span_id = self.client.add_span(
                             trace_id=parent_trace,
                             name=f"tool.{tool_name}",
                             span_type="tool",
                             input_data=input_str,
+                        )
+                        self.span_stack.append(span_id)
+
+                def on_tool_end(self, output, **kwargs):
+                    if self.span_stack:
+                        span_id = self.span_stack.pop()
+                        self.client.update_span(
+                            span_id=span_id,
+                            output_data={"output": output},
                         )
 
                 def on_agent_action(self, action, **kwargs):
@@ -212,6 +250,53 @@ class TestMeerkatCallbackHandler:
             metadata=serialized,
         )
 
+        # Verify span ID was stored
+        assert len(callback_handler.span_stack) == 1
+
+    def test_on_llm_end_updates_span(self, callback_handler, mock_client):
+        """Test that on_llm_end updates the LLM span with output and token usage."""
+        # Setup: Simulate a span was created
+        callback_handler.span_stack = ["span-1"]
+
+        # Create mock LLMResult
+        mock_generation = Mock()
+        mock_generation.text = "AI is artificial intelligence."
+
+        mock_response = Mock()
+        mock_response.generations = [[mock_generation]]
+        mock_response.llm_output = {"token_usage": {"prompt_tokens": 10, "completion_tokens": 15}}
+
+        callback_handler.on_llm_end(mock_response)
+
+        # Verify span was updated
+        mock_client.update_span.assert_called_once()
+        call_args = mock_client.update_span.call_args
+        assert call_args[1]["span_id"] == "span-1"
+        assert call_args[1]["output_data"]["generations"] == [["AI is artificial intelligence."]]
+        assert call_args[1]["metadata"]["token_usage"]["prompt_tokens"] == 10
+
+        # Verify span was removed from stack
+        assert len(callback_handler.span_stack) == 0
+
+    def test_on_llm_end_handles_no_token_usage(self, callback_handler, mock_client):
+        """Test that on_llm_end works without token usage."""
+        callback_handler.span_stack = ["span-2"]
+
+        # Mock response without token usage
+        mock_generation = Mock()
+        mock_generation.text = "Response without tokens"
+
+        mock_response = Mock()
+        mock_response.generations = [[mock_generation]]
+        mock_response.llm_output = None
+
+        callback_handler.on_llm_end(mock_response)
+
+        # Verify span was updated without metadata
+        mock_client.update_span.assert_called_once()
+        call_args = mock_client.update_span.call_args
+        assert call_args[1]["metadata"] is None
+
     def test_on_tool_start_adds_tool_span(self, callback_handler, mock_client):
         """Test that on_tool_start adds a tool span."""
         callback_handler.trace_stack = ["trace-123"]
@@ -228,6 +313,27 @@ class TestMeerkatCallbackHandler:
             span_type="tool",
             input_data=input_str,
         )
+
+        # Verify span ID was stored
+        assert len(callback_handler.span_stack) == 1
+
+    def test_on_tool_end_updates_span(self, callback_handler, mock_client):
+        """Test that on_tool_end updates the tool span with output."""
+        # Setup: Simulate a span was created
+        callback_handler.span_stack = ["span-tool-1"]
+
+        output = "4"
+
+        callback_handler.on_tool_end(output)
+
+        # Verify span was updated
+        mock_client.update_span.assert_called_once_with(
+            span_id="span-tool-1",
+            output_data={"output": output},
+        )
+
+        # Verify span was removed from stack
+        assert len(callback_handler.span_stack) == 0
 
     def test_on_agent_action_adds_agent_span(self, callback_handler, mock_client):
         """Test that on_agent_action adds an agent span."""
@@ -321,7 +427,7 @@ class TestRunnableMonkeyPatch:
 
             # Create a runnable and invoke it
             runnable = MockRunnable()
-            result = runnable.invoke("test input")
+            _ = runnable.invoke("test input")
 
             # The patched invoke should have injected callbacks
             assert len(invoke_kwargs_captured) > 0
