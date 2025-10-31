@@ -37,7 +37,10 @@ class MeerkatClient:
             project_id: Project ID (from env MEERKAT_PROJECT_ID if not provided).
             base_url: Custom API base URL (defaults to https://api.meerkat.dev).
             local: Force local mode.
-            **kwargs: Additional backend-specific options.
+            **kwargs: Additional backend-specific options:
+                - db_path (str): Custom database path for local mode.
+                - buffer_size (int): Buffer size for batching writes (default: 100).
+                - flush_interval_ms (int): Auto-flush interval in milliseconds (default: 100ms).
         """
         # Try to get from environment if not provided
         self.api_key = api_key or os.environ.get("MEERKAT_API_KEY")
