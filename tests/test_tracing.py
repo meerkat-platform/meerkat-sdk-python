@@ -23,7 +23,7 @@ def test_trace_decorator_basic(local_client: MeerkatClient):
     traces = local_client.list_traces()
     assert len(traces) == 1
     assert traces[0]["name"] == "add_numbers"
-    assert traces[0]["input_data"]["args"] == (2, 3)
+    assert traces[0]["input_data"]["args"] == [2, 3]
     assert traces[0]["output_data"] == 5
 
 

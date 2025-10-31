@@ -11,7 +11,6 @@ Commands:
 
 import sys
 from pathlib import Path
-from typing import Optional
 
 
 def main() -> None:
@@ -131,7 +130,7 @@ def cmd_show() -> None:
         backend = LocalBackend()
         trace = backend.get_trace(trace_id)
 
-        print(f"\n🦊 Trace Details:\n")
+        print("\n🦊 Trace Details:\n")
         print(f"ID:         {trace['id']}")
         print(f"Name:       {trace['name']}")
         print(f"Project:    {trace['project_id']}")
@@ -145,7 +144,7 @@ def cmd_show() -> None:
         if trace.get("error"):
             print(f"\n❌ Error:    {trace['error']}")
         else:
-            print(f"\n✅ Status:   Success")
+            print("\n✅ Status:   Success")
 
         if trace.get("input_data"):
             print(f"\nInput:      {trace['input_data']}")
@@ -182,7 +181,6 @@ def cmd_stats() -> None:
         backend = LocalBackend()
 
         # Get counts
-        import sqlite3
 
         cursor = backend.conn.cursor()
 
@@ -227,7 +225,9 @@ def cmd_clean() -> None:
 
     print(f"\n🦊 Cleaning traces older than {days} days...")
     print("\nℹ️  Clean command not yet fully implemented.")
-    print(f"Manual cleanup: Delete rows from ~/.meerkat/meerkat.db where created_at < now() - {days} days")
+    print(
+        f"Manual cleanup: Delete rows from ~/.meerkat/meerkat.db where created_at < now() - {days} days"
+    )
 
 
 if __name__ == "__main__":
