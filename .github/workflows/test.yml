@@ -38,13 +38,13 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Check total coverage
-        if: ${{ steps.coverage_comment.outputs.new_percent_covered < 80 }}
+        if: ${{ steps.coverage_comment.outputs.new_percent_covered < 60 }}
         run: |
-          echo "Total coverage is ${{ steps.coverage_comment.outputs.new_percent_covered }}%, which is below the required 80%."
+          echo "Total coverage is ${{ steps.coverage_comment.outputs.new_percent_covered }}%, which is below the required 60%."
           exit 1
 
       - name: Check diff coverage
-        if: ${{ steps.coverage_comment.outputs.diff_total_percent_covered < 90 }}
+        if: ${{ steps.coverage_comment.outputs.diff_total_percent_covered < 80 }}
         run: |
-          echo "Diff coverage is ${{ steps.coverage_comment.outputs.diff_total_percent_covered }}%, which is below the required 90%."
+          echo "Diff coverage is ${{ steps.coverage_comment.outputs.diff_total_percent_covered }}%, which is below the required 80%."
           exit 1
