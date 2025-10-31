@@ -1,0 +1,346 @@
+# Meerkat Python SDK
+
+> **Always watching your agents** 🦊
+
+Official Python SDK for [Meerkat](https://meerkat.dev) - an observability, evaluation, and optimization platform for LLM applications and AI agents.
+
+## ✨ Features
+
+- 🔥 **Zero-config auto-instrumentation** - Works with LangChain, LangGraph, OpenAI, Anthropic
+- 🏠 **Local-first development** - SQLite backend, runs offline, 100% private
+- ☁️ **Cloud-ready production** - Seamless switch to cloud with API key
+- 📊 **Complete observability** - Traces, spans, tokens, costs, errors
+- 🎯 **Built-in evaluators** - Test your agents systematically
+- ⚡ **Fast and lightweight** - <1ms overhead in local mode
+
+## 🚀 Quick Start
+
+### Installation
+
+```bash
+# Basic installation (local mode only)
+pip install meerkat-ai
+
+# With LangChain support
+pip install meerkat-ai[langchain]
+
+# With LangGraph support
+pip install meerkat-ai[langgraph]
+
+# With all integrations
+pip install meerkat-ai[all]
+```
+
+### Usage
+
+**That's literally it:**
+
+```python
+import meerkat
+meerkat.init()  # No config needed for local mode!
+
+# Your existing code works exactly the same
+from langchain.chains import LLMChain
+chain = LLMChain(...)
+result = chain.run("What is the capital of France?")
+
+# Meerkat automatically captured everything ✨
+```
+
+**View your traces:**
+
+```bash
+meerkat ui  # Opens web UI at http://localhost:3333
+```
+
+### Cloud Mode (Production)
+
+```python
+import meerkat
+meerkat.init(api_key="mk_...")  # Get key from https://meerkat.dev
+
+# Same code, but now data syncs to cloud for team collaboration
+```
+
+---
+
+## 📖 Usage Examples
+
+### Auto-instrumentation (Recommended)
+
+The SDK automatically instruments popular frameworks:
+
+```python
+import meerkat
+meerkat.init()
+
+# LangChain - works automatically
+from langchain.chains import LLMChain
+chain = LLMChain(llm=llm, prompt=prompt)
+chain.run("input")  # Automatically traced!
+
+# LangGraph - works automatically
+from langgraph.graph import StateGraph
+graph = StateGraph(...)
+graph.invoke({"query": "..."})  # Automatically traced!
+
+# OpenAI - works automatically
+from openai import OpenAI
+client = OpenAI()
+client.chat.completions.create(...)  # Automatically traced!
+
+# Anthropic - works automatically
+from anthropic import Anthropic
+client = Anthropic()
+client.messages.create(...)  # Automatically traced!
+```
+
+### Manual Tracing
+
+For custom code or unsupported frameworks:
+
+```python
+import meerkat
+meerkat.init()
+
+# Using decorator
+@meerkat.trace
+def my_agent_function(query: str):
+    # Your custom logic
+    return process_query(query)
+
+# Using context manager
+with meerkat.trace_context("my-operation") as trace_id:
+    result = complex_operation()
+    print(f"Trace ID: {trace_id}")
+```
+
+### Advanced Configuration
+
+```python
+import meerkat
+
+# Local mode with custom database path
+meerkat.init(
+    local=True,
+    db_path="/path/to/custom/meerkat.db"
+)
+
+# Cloud mode with project
+meerkat.init(
+    api_key="mk_...",
+    project_id="my-project",
+    base_url="https://api.meerkat.dev"  # Optional custom endpoint
+)
+
+# Access client directly
+client = meerkat.get_client()
+traces = client.list_traces(limit=10)
+```
+
+---
+
+## 🏗️ Architecture
+
+### Hybrid Local + Cloud
+
+```
+meerkat.init()
+    ↓
+┌───────────────┐
+│ Auto-detect   │
+│ API key?      │
+└───────┬───────┘
+        │
+    ┌───┴───┐
+    NO     YES
+    ↓       ↓
+LOCAL     CLOUD
+MODE      MODE
+```
+
+**Local Mode:**
+- Storage: SQLite (`~/.meerkat/meerkat.db`)
+- UI: Embedded FastAPI server (localhost:3333)
+- Latency: <1ms (in-process)
+- Privacy: 100% local, data never leaves machine
+- Cost: $0
+
+**Cloud Mode:**
+- Storage: PostgreSQL + ClickHouse
+- UI: https://app.meerkat.dev
+- Features: Team collaboration, ML analytics, alerting
+- Requires: API key
+
+---
+
+## 📊 What Gets Captured?
+
+For every trace, Meerkat captures:
+
+✅ **Prompts** - Full system and user prompts
+✅ **Responses** - Complete LLM outputs
+✅ **Tool calls** - Function name, args, results
+✅ **Timing** - Microsecond precision
+✅ **Tokens** - Input, output, cached counts
+✅ **Costs** - Automatically calculated
+✅ **States** - LangGraph intermediate states
+✅ **Errors** - Full stack traces
+✅ **Metadata** - Custom tags and annotations
+
+---
+
+## 🎯 Supported Frameworks
+
+| Framework | Status | Auto-instrumentation |
+|-----------|--------|---------------------|
+| **LangChain** | ✅ Supported | ✅ Yes |
+| **LangGraph** | ✅ Supported | ✅ Yes |
+| **OpenAI SDK** | ✅ Supported | ✅ Yes |
+| **Anthropic SDK** | ✅ Supported | ✅ Yes |
+| **LlamaIndex** | 🚧 Coming Soon | - |
+| **CrewAI** | 🚧 Coming Soon | - |
+| **Haystack** | 🔮 Planned | - |
+| **AutoGen** | 🔮 Planned | - |
+
+---
+
+## 📁 Project Structure
+
+```
+meerkat-sdk-python/
+├── meerkat/
+│   ├── __init__.py          # Main API: init(), trace(), get_client()
+│   ├── client.py            # MeerkatClient (dual backend)
+│   ├── tracing.py           # @trace decorator, trace_context()
+│   ├── auto/                # Auto-instrumentation
+│   │   ├── langchain.py     # LangChain hooks
+│   │   ├── langgraph.py     # LangGraph hooks
+│   │   ├── openai.py        # OpenAI interceptors
+│   │   └── anthropic.py     # Anthropic interceptors
+│   ├── local/               # Local backend (SQLite)
+│   │   ├── backend.py       # LocalBackend implementation
+│   │   └── server.py        # Embedded FastAPI UI server
+│   ├── cloud/               # Cloud backend (HTTP API)
+│   │   └── backend.py       # CloudBackend implementation
+│   └── evaluators/          # Built-in evaluators
+├── tests/                   # Pytest test suite
+├── examples/                # Example projects
+└── docs/                    # Additional documentation
+```
+
+---
+
+## 🧪 CLI Commands
+
+```bash
+# Open local web UI
+meerkat ui
+
+# List recent traces
+meerkat list
+
+# Show trace details
+meerkat show <trace-id>
+
+# Get statistics
+meerkat stats
+
+# Clean old data
+meerkat clean --days 30
+```
+
+---
+
+## 🛠️ Development
+
+### Setup
+
+```bash
+git clone https://github.com/meerkat-ai/meerkat-sdk-python.git
+cd meerkat-sdk-python
+
+# Install with dev dependencies
+pip install -e ".[dev]"
+
+# Install pre-commit hooks
+pre-commit install
+```
+
+### Run Tests
+
+```bash
+# Run all tests
+pytest
+
+# Run with coverage
+pytest --cov=meerkat --cov-report=html
+
+# Run specific test file
+pytest tests/test_client.py
+
+# Run with verbose output
+pytest -v
+```
+
+### Code Quality
+
+```bash
+# Format code
+black meerkat tests
+
+# Lint
+ruff check meerkat tests
+
+# Type checking
+mypy meerkat
+```
+
+---
+
+## 📚 Documentation
+
+- **Getting Started**: [docs/getting-started.md](./docs/getting-started.md)
+- **API Reference**: [docs/api-reference.md](./docs/api-reference.md)
+- **Auto-instrumentation**: [docs/auto-instrumentation.md](./docs/auto-instrumentation.md)
+- **Examples**: [examples/](./examples/)
+
+---
+
+## 🤝 Contributing
+
+We welcome contributions! See [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines.
+
+**Quick contributions:**
+- 🐛 Report bugs via GitHub Issues
+- 💡 Suggest features via GitHub Discussions
+- 📝 Improve documentation
+- ✨ Add new auto-instrumentations
+- 🧪 Write tests
+
+---
+
+## 📄 License
+
+MIT License - see [LICENSE](./LICENSE) for details.
+
+---
+
+## 🔗 Links
+
+- **Main Repository**: [meerkat](../)
+- **Website**: https://meerkat.dev
+- **Documentation**: https://docs.meerkat.dev
+- **Community**: Discord (link TBD)
+
+---
+
+## 🦊 Why Meerkat?
+
+Like meerkats that stand guard watching for threats, Meerkat watches over your AI agents - catching issues before they become problems.
+
+**Always watching. Always vigilant. Always helpful.**
+
+---
+
+Built with ❤️ by the Meerkat team.
