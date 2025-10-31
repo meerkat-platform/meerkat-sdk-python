@@ -84,6 +84,9 @@ class LocalBackend:
         # Create indexes
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_traces_project ON traces (project_id)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_traces_created ON traces (created_at DESC)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_traces_name ON traces (name)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_traces_error ON traces (error)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_traces_duration ON traces (duration_ms)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans (trace_id)")
 
         self.conn.commit()
@@ -286,14 +289,127 @@ class LocalBackend:
         offset: int = 0,
         filters: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
-        """List traces with optional filters."""
+        """
+        List traces with optional filters.
+
+        Args:
+            limit: Maximum number of traces to return.
+            offset: Number of traces to skip.
+            filters: Filter criteria. Supported filters:
+                - name: str or {"contains": str}
+                - tags: list[str] or {"has_any": list[str]}
+                - has_error: bool
+                - created_at: {"gte": str, "lte": str, "gt": str, "lt": str}
+                - duration_ms: {"gte": float, "lte": float, "gt": float, "lt": float}
+                - metadata.<key>: str (e.g., "metadata.framework": "langchain")
+
+        Returns:
+            List of trace dictionaries.
+
+        Examples:
+            # Filter by name
+            list_traces(filters={"name": "langchain.query"})
+
+            # Filter by tags
+            list_traces(filters={"tags": ["production"]})
+
+            # Filter errors in date range
+            list_traces(filters={
+                "has_error": True,
+                "created_at": {"gte": "2025-01-01", "lte": "2025-01-31"}
+            })
+        """
         cursor = self.conn.cursor()
+        filters = filters or {}
 
         # Build query
         query = "SELECT * FROM traces WHERE project_id = ?"
         params: List[Any] = [self.project_id]
 
-        # TODO: Add filter support (name, tags, date range, etc.)
+        # Filter by name
+        if "name" in filters:
+            name_filter = filters["name"]
+            if isinstance(name_filter, dict):
+                if "contains" in name_filter:
+                    query += " AND name LIKE ?"
+                    params.append(f"%{name_filter['contains']}%")
+                elif "starts_with" in name_filter:
+                    query += " AND name LIKE ?"
+                    params.append(f"{name_filter['starts_with']}%")
+            else:
+                query += " AND name = ?"
+                params.append(name_filter)
+
+        # Filter by tags
+        if "tags" in filters:
+            tags_filter = filters["tags"]
+            if isinstance(tags_filter, dict):
+                if "has_any" in tags_filter:
+                    # OR logic: trace has any of the specified tags
+                    tag_conditions = []
+                    for tag in tags_filter["has_any"]:
+                        tag_conditions.append("json_extract(tags, '$') LIKE ?")
+                        params.append(f'%"{tag}"%')
+                    query += f" AND ({' OR '.join(tag_conditions)})"
+                elif "has_all" in tags_filter:
+                    # AND logic: trace has all of the specified tags
+                    for tag in tags_filter["has_all"]:
+                        query += " AND json_extract(tags, '$') LIKE ?"
+                        params.append(f'%"{tag}"%')
+            elif isinstance(tags_filter, list):
+                # Default: has all tags (AND logic)
+                for tag in tags_filter:
+                    query += " AND json_extract(tags, '$') LIKE ?"
+                    params.append(f'%"{tag}"%')
+
+        # Filter by error existence
+        if "has_error" in filters:
+            if filters["has_error"]:
+                query += " AND error IS NOT NULL"
+            else:
+                query += " AND error IS NULL"
+
+        # Filter by created_at
+        if "created_at" in filters:
+            created_filter = filters["created_at"]
+            if isinstance(created_filter, dict):
+                if "gte" in created_filter:
+                    query += " AND created_at >= ?"
+                    params.append(created_filter["gte"])
+                if "lte" in created_filter:
+                    query += " AND created_at <= ?"
+                    params.append(created_filter["lte"])
+                if "gt" in created_filter:
+                    query += " AND created_at > ?"
+                    params.append(created_filter["gt"])
+                if "lt" in created_filter:
+                    query += " AND created_at < ?"
+                    params.append(created_filter["lt"])
+
+        # Filter by duration_ms
+        if "duration_ms" in filters:
+            duration_filter = filters["duration_ms"]
+            if isinstance(duration_filter, dict):
+                if "gte" in duration_filter:
+                    query += " AND duration_ms >= ?"
+                    params.append(duration_filter["gte"])
+                if "lte" in duration_filter:
+                    query += " AND duration_ms <= ?"
+                    params.append(duration_filter["lte"])
+                if "gt" in duration_filter:
+                    query += " AND duration_ms > ?"
+                    params.append(duration_filter["gt"])
+                if "lt" in duration_filter:
+                    query += " AND duration_ms < ?"
+                    params.append(duration_filter["lt"])
+
+        # Filter by metadata fields
+        for key, value in filters.items():
+            if key.startswith("metadata."):
+                metadata_key = key.split(".", 1)[1]
+                query += " AND json_extract(metadata, ?) = ?"
+                params.append(f"$.{metadata_key}")
+                params.append(value)
 
         query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
         params.extend([limit, offset])

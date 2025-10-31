@@ -235,12 +235,61 @@ class MeerkatClient:
         List traces with optional filters.
 
         Args:
-            limit: Maximum number of traces to return.
-            offset: Offset for pagination.
-            filters: Optional filters dictionary.
+            limit: Maximum number of traces to return (default 50).
+            offset: Number of traces to skip for pagination (default 0).
+            filters: Optional filter criteria. Supported filters:
+                - name: str or {"contains": str, "starts_with": str}
+                - tags: list[str] or {"has_any": list[str], "has_all": list[str]}
+                - has_error: bool (True = only errors, False = only successful)
+                - created_at: {"gte": str, "lte": str, "gt": str, "lt": str}
+                - duration_ms: {"gte": float, "lte": float, "gt": float, "lt": float}
+                - metadata.<key>: str (filter by metadata field value)
 
         Returns:
-            List of trace dictionaries.
+            List of trace dictionaries containing id, name, input_data, output_data,
+            error, metadata, tags, created_at, updated_at, and duration_ms.
+
+        Examples:
+            # List all traces
+            traces = client.list_traces()
+
+            # Filter by exact name
+            traces = client.list_traces(filters={"name": "langchain.query"})
+
+            # Filter by name contains
+            traces = client.list_traces(filters={"name": {"contains": "llamaindex"}})
+
+            # Filter by tags (has all)
+            traces = client.list_traces(filters={"tags": ["production", "critical"]})
+
+            # Filter by tags (has any)
+            traces = client.list_traces(filters={"tags": {"has_any": ["staging", "dev"]}})
+
+            # Filter only failed traces
+            traces = client.list_traces(filters={"has_error": True})
+
+            # Filter by date range
+            traces = client.list_traces(filters={
+                "created_at": {"gte": "2025-01-01", "lte": "2025-01-31"}
+            })
+
+            # Filter slow traces (duration > 1 second)
+            traces = client.list_traces(filters={"duration_ms": {"gt": 1000}})
+
+            # Filter by metadata
+            traces = client.list_traces(filters={"metadata.framework": "langchain"})
+
+            # Combine multiple filters
+            traces = client.list_traces(filters={
+                "name": {"contains": "query"},
+                "has_error": True,
+                "created_at": {"gte": "2025-01-01"},
+                "duration_ms": {"gte": 500}
+            })
+
+            # Pagination
+            page1 = client.list_traces(limit=20, offset=0)
+            page2 = client.list_traces(limit=20, offset=20)
         """
         return self.backend.list_traces(limit=limit, offset=offset, filters=filters)
 
