@@ -11,7 +11,8 @@ Official Python SDK for [Meerkat](https://meerkat.dev) - an observability, evalu
 - ☁️ **Cloud-ready production** - Seamless switch to cloud with API key
 - 📊 **Complete observability** - Traces, spans, tokens, costs, errors
 - 🎯 **Built-in evaluators** - Test your agents systematically
-- ⚡ **Fast and lightweight** - <1ms overhead in local mode
+- ⚡ **High performance** - Buffered writes, 10-50x faster than immediate commits
+- 🔒 **Production-ready** - WAL mode, background flushing, automatic cleanup
 
 ## 🚀 Quick Start
 
@@ -137,6 +138,36 @@ meerkat.init(
 client = meerkat.get_client()
 traces = client.list_traces(limit=10)
 ```
+
+### Performance Configuration
+
+For high-throughput scenarios, configure buffering parameters:
+
+```python
+import meerkat
+
+# Optimize for write performance
+meerkat.init(
+    local=True,
+    buffer_size=500,           # Batch up to 500 operations (default: 100)
+    flush_interval_ms=200      # Auto-flush every 200ms (default: 100ms)
+)
+
+# Explicit flush when needed
+client = meerkat.get_client()
+client.flush()  # Ensures all buffered writes complete
+```
+
+**Buffering Benefits:**
+- **10-50x faster writes** - Batches multiple operations into single database transaction
+- **Non-blocking** - Writes append to buffer and return immediately (<1ms)
+- **Automatic flushing** - Background thread flushes on interval or buffer full
+- **Read consistency** - Automatic flush before reads ensures data visibility
+
+**Configuration Guidelines:**
+- **High frequency (100+ traces/sec)**: `buffer_size=500, flush_interval_ms=200`
+- **Default (10-50 traces/sec)**: `buffer_size=100, flush_interval_ms=100`
+- **Immediate writes (debugging)**: `buffer_size=1, flush_interval_ms=10`
 
 ---
 
