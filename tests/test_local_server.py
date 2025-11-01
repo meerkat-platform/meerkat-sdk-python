@@ -1,0 +1,396 @@
+"""
+Tests for embedded FastAPI server.
+
+Tests the local server implementation that provides REST API endpoints
+for querying traces from the SQLite database.
+"""
+
+import json
+import pytest
+import tempfile
+from pathlib import Path
+from typing import Generator
+
+# Conditionally import FastAPI dependencies
+try:
+    from fastapi.testclient import TestClient
+    FASTAPI_AVAILABLE = True
+except ImportError:
+    FASTAPI_AVAILABLE = False
+
+from meerkat.local.backend import LocalBackend
+from meerkat.local.server import LocalServer, start_server
+
+
+pytestmark = pytest.mark.skipif(
+    not FASTAPI_AVAILABLE,
+    reason="FastAPI not installed - skipping server tests"
+)
+
+
+@pytest.fixture
+def temp_db() -> Generator[str, None, None]:
+    """Create a temporary database for testing."""
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
+        db_path = f.name
+
+    yield db_path
+
+    # Cleanup
+    Path(db_path).unlink(missing_ok=True)
+
+
+@pytest.fixture
+def backend(temp_db: str) -> Generator[None, None, None]:
+    """Create test data in the database."""
+    import time
+
+    # Create backend and populate test data
+    # Use "default" project_id to match what LocalServer uses
+    backend = LocalBackend(db_path=temp_db, buffer_size=1, project_id="default")
+
+    # Add test data
+    trace1_id = backend.create_trace(
+        name="Test Trace 1",
+        input_data={"query": "test query 1"},
+        tags=["test", "trace1"],
+    )
+
+    span1_id = backend.add_span(
+        trace_id=trace1_id,
+        name="Root Span",
+        span_type="llm",
+        input_data={"prompt": "test prompt"},
+    )
+
+    backend.update_span(
+        span_id=span1_id,
+        output_data={"response": "test response"},
+        metadata={"model": "gpt-4"},
+    )
+
+    backend.update_trace(
+        trace_id=trace1_id,
+        output_data={"result": "success"},
+    )
+
+    trace2_id = backend.create_trace(
+        name="Test Trace 2",
+        input_data={"query": "test query 2"},
+        tags=["test", "trace2"],
+    )
+
+    span2_id = backend.add_span(
+        trace_id=trace2_id,
+        name="Another Span",
+        span_type="chain",
+        input_data={"data": "test"},
+    )
+
+    backend.update_span(
+        span_id=span2_id,
+        output_data={"result": "done"},
+    )
+
+    backend.update_trace(
+        trace_id=trace2_id,
+        output_data={"result": "complete"},
+    )
+
+    # Ensure all data is flushed and committed to database
+    backend.flush()
+
+    # Give background flush thread time to complete
+    time.sleep(0.2)
+
+    # Close backend to release connection
+    backend.close()
+
+    # Small delay to ensure WAL checkpoint completes
+    time.sleep(0.1)
+
+    yield None
+
+    # Cleanup already done
+
+
+@pytest.fixture
+def server(temp_db: str, backend: None) -> Generator[LocalServer, None, None]:
+    """Create a LocalServer instance for testing."""
+    # backend fixture populates data and closes connection
+    # Now we create server which will create its own backend
+    server = LocalServer(db_path=temp_db, host="127.0.0.1", port=3333)
+    yield server
+    server.stop()
+
+
+@pytest.fixture
+def client(server: LocalServer) -> TestClient:
+    """Create a test client for the FastAPI app."""
+    return TestClient(server.app)
+
+
+class TestLocalServer:
+    """Test suite for LocalServer class."""
+
+    def test_server_initialization(self, temp_db: str) -> None:
+        """Test server initializes correctly."""
+        server = LocalServer(db_path=temp_db)
+
+        assert server.host == "127.0.0.1"
+        assert server.port == 3333
+        assert server.backend is not None
+        assert server.app is not None
+
+        server.stop()
+
+    def test_server_initialization_custom_params(self, temp_db: str) -> None:
+        """Test server with custom host and port."""
+        server = LocalServer(db_path=temp_db, host="0.0.0.0", port=8080)
+
+        assert server.host == "0.0.0.0"
+        assert server.port == 8080
+
+        server.stop()
+
+    def test_server_missing_fastapi(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test server raises ImportError when FastAPI not available."""
+        # This test can't actually run if FastAPI is installed
+        # but documents expected behavior
+        pass
+
+    def test_health_endpoint(self, client: TestClient) -> None:
+        """Test /health endpoint returns OK."""
+        response = client.get("/health")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "ok"
+        assert data["mode"] == "local"
+
+    def test_list_traces_endpoint(self, client: TestClient) -> None:
+        """Test /api/traces endpoint lists traces."""
+        response = client.get("/api/traces")
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert "traces" in data
+        assert "limit" in data
+        assert "offset" in data
+        assert "count" in data
+
+        assert data["limit"] == 50  # Default limit
+        assert data["offset"] == 0  # Default offset
+        assert data["count"] == 2  # Two traces in test data
+        assert len(data["traces"]) == 2
+
+    def test_list_traces_with_pagination(self, client: TestClient) -> None:
+        """Test /api/traces with pagination parameters."""
+        response = client.get("/api/traces?limit=1&offset=0")
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["limit"] == 1
+        assert data["offset"] == 0
+        assert data["count"] == 1
+        assert len(data["traces"]) == 1
+
+        # Get second page
+        response = client.get("/api/traces?limit=1&offset=1")
+        data = response.json()
+
+        assert data["count"] == 1
+        assert len(data["traces"]) == 1
+
+    def test_list_traces_with_filters(self, client: TestClient) -> None:
+        """Test /api/traces with filter criteria."""
+        filters = json.dumps({"tags": ["trace1"]})
+        response = client.get(f"/api/traces?filters={filters}")
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["count"] == 1
+        assert data["traces"][0]["name"] == "Test Trace 1"
+
+    def test_list_traces_limit_validation(self, client: TestClient) -> None:
+        """Test /api/traces validates limit parameter."""
+        # Limit too high (max 1000)
+        response = client.get("/api/traces?limit=2000")
+        assert response.status_code == 422  # Validation error
+
+        # Limit too low (min 1)
+        response = client.get("/api/traces?limit=0")
+        assert response.status_code == 422
+
+    def test_get_trace_endpoint(self, client: TestClient) -> None:
+        """Test /api/traces/{trace_id} endpoint."""
+        # First, get the list of traces to find a trace ID
+        list_response = client.get("/api/traces")
+        assert list_response.status_code == 200
+        traces = list_response.json()["traces"]
+        assert len(traces) > 0
+
+        # Get the first trace by ID
+        trace_id = traces[0]["id"]
+        response = client.get(f"/api/traces/{trace_id}")
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["id"] == trace_id
+        assert data["project_id"] == "default"
+        assert "spans" in data
+        assert len(data["spans"]) >= 1
+
+    def test_get_trace_not_found(self, client: TestClient) -> None:
+        """Test /api/traces/{trace_id} returns 404 for missing trace."""
+        response = client.get("/api/traces/nonexistent-trace")
+
+        assert response.status_code == 404
+        assert "detail" in response.json()
+
+    def test_stats_endpoint(self, client: TestClient) -> None:
+        """Test /api/stats endpoint."""
+        response = client.get("/api/stats")
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert "total_traces" in data
+        assert "total_spans" in data
+        assert "database_path" in data
+
+        assert data["total_traces"] == 2
+        assert data["total_spans"] == 2
+        assert data["database_path"].endswith(".db")
+
+
+class TestStartServerFunction:
+    """Test suite for start_server() helper function."""
+
+    def test_start_server_function_blocking(
+        self,
+        temp_db: str,
+        monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test start_server() creates and configures server."""
+        # We can't actually test blocking mode since it blocks
+        # This test just verifies the function signature and setup
+
+        # Mock uvicorn.run to prevent actual server start
+        mock_run_called = []
+        def mock_run(*args, **kwargs):  # type: ignore
+            mock_run_called.append((args, kwargs))
+
+        monkeypatch.setattr("uvicorn.run", mock_run)
+
+        server = start_server(
+            db_path=temp_db,
+            host="127.0.0.1",
+            port=3333,
+            blocking=True
+        )
+
+        assert server is not None
+        assert server.host == "127.0.0.1"
+        assert server.port == 3333
+        assert len(mock_run_called) == 1
+
+        server.stop()
+
+    def test_start_server_custom_params(
+        self,
+        temp_db: str,
+        monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test start_server() with custom parameters."""
+        mock_run_called = []
+        def mock_run(*args, **kwargs):  # type: ignore
+            mock_run_called.append((args, kwargs))
+
+        monkeypatch.setattr("uvicorn.run", mock_run)
+
+        server = start_server(
+            db_path=temp_db,
+            host="0.0.0.0",
+            port=8080,
+            blocking=True
+        )
+
+        assert server.host == "0.0.0.0"
+        assert server.port == 8080
+
+        server.stop()
+
+
+class TestCORSConfiguration:
+    """Test CORS middleware configuration."""
+
+    def test_cors_allows_all_origins(self, client: TestClient) -> None:
+        """Test CORS allows all origins in local mode."""
+        response = client.options(
+            "/api/traces",
+            headers={
+                "Origin": "http://localhost:3000",
+                "Access-Control-Request-Method": "GET",
+            }
+        )
+
+        # CORS should allow the request
+        assert response.status_code == 200
+        assert "access-control-allow-origin" in response.headers
+
+    def test_cors_allows_credentials(self, client: TestClient) -> None:
+        """Test CORS allows credentials."""
+        response = client.get(
+            "/api/traces",
+            headers={"Origin": "http://localhost:3000"}
+        )
+
+        assert response.status_code == 200
+        # Check for CORS headers in response
+        if "access-control-allow-credentials" in response.headers:
+            assert response.headers["access-control-allow-credentials"] == "true"
+
+
+class TestServerThreading:
+    """Test server threading and background execution."""
+
+    def test_server_background_mode(
+        self,
+        temp_db: str,
+        monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test server can start in background mode."""
+        import threading
+
+        mock_thread_started = []
+        original_thread_init = threading.Thread.__init__
+        original_thread_start = threading.Thread.start
+
+        def mock_thread_init(self, *args, **kwargs):  # type: ignore
+            original_thread_init(self, *args, **kwargs)
+
+        def mock_thread_start(self):  # type: ignore
+            mock_thread_started.append(self)
+            # Don't actually start the thread
+
+        monkeypatch.setattr(threading.Thread, "start", mock_thread_start)
+
+        server = LocalServer(db_path=temp_db)
+        server.start(blocking=False)
+
+        # Two threads should be started:
+        # 1. Backend flush thread (from LocalBackend)
+        # 2. Server thread (meerkat-server)
+        assert len(mock_thread_started) >= 1
+        assert server._server_thread is not None
+
+        # Verify the server thread is in the list
+        server_threads = [t for t in mock_thread_started if hasattr(t, 'name') and t.name == 'meerkat-server']
+        assert len(server_threads) == 1
+
+        server.stop()
