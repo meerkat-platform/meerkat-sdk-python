@@ -161,7 +161,7 @@ class CloudBackend:
             response = self.client.post("/v1/traces", json=payload)
             response.raise_for_status()
             return response.json()["id"]
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "create_trace")
 
     def update_trace(
@@ -199,7 +199,7 @@ class CloudBackend:
         try:
             response = self.client.patch(f"/v1/traces/{trace_id}", json=payload)
             response.raise_for_status()
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "update_trace")
 
     def add_span(
@@ -248,7 +248,7 @@ class CloudBackend:
             response = self.client.post(f"/v1/traces/{trace_id}/spans", json=payload)
             response.raise_for_status()
             return response.json()["id"]
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "add_span")
 
     def update_span(
@@ -283,7 +283,7 @@ class CloudBackend:
         try:
             response = self.client.patch(f"/v1/spans/{span_id}", json=payload)
             response.raise_for_status()
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "update_span")
 
     def get_trace(self, trace_id: str) -> Dict[str, Any]:
@@ -305,7 +305,7 @@ class CloudBackend:
             response = self.client.get(f"/v1/traces/{trace_id}")
             response.raise_for_status()
             return response.json()
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "get_trace")
 
     def list_traces(
@@ -344,7 +344,7 @@ class CloudBackend:
             response = self.client.get("/v1/traces", params=params)
             response.raise_for_status()
             return response.json()["traces"]
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "list_traces")
 
     def flush(self) -> None:
@@ -400,7 +400,7 @@ class CloudBackend:
             response = await self.async_client.post("/v1/traces", json=payload)
             response.raise_for_status()
             return response.json()["id"]
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "create_trace_async")
 
     async def update_trace_async(
@@ -425,7 +425,7 @@ class CloudBackend:
         try:
             response = await self.async_client.patch(f"/v1/traces/{trace_id}", json=payload)
             response.raise_for_status()
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "update_trace_async")
 
     async def add_span_async(
@@ -456,7 +456,7 @@ class CloudBackend:
             response = await self.async_client.post(f"/v1/traces/{trace_id}/spans", json=payload)
             response.raise_for_status()
             return response.json()["id"]
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "add_span_async")
 
     async def update_span_async(
@@ -479,7 +479,7 @@ class CloudBackend:
         try:
             response = await self.async_client.patch(f"/v1/spans/{span_id}", json=payload)
             response.raise_for_status()
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "update_span_async")
 
     async def get_trace_async(self, trace_id: str) -> Dict[str, Any]:
@@ -488,7 +488,7 @@ class CloudBackend:
             response = await self.async_client.get(f"/v1/traces/{trace_id}")
             response.raise_for_status()
             return response.json()
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "get_trace_async")
 
     async def list_traces_async(
@@ -511,7 +511,7 @@ class CloudBackend:
             response = await self.async_client.get("/v1/traces", params=params)
             response.raise_for_status()
             return response.json()["traces"]
-        except HTTPError as e:
+        except Exception as e:
             self._handle_http_error(e, "list_traces_async")
 
     async def flush_async(self) -> None:
