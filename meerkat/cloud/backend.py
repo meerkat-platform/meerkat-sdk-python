@@ -4,9 +4,12 @@ Cloud Backend - HTTP client for Meerkat cloud API.
 
 import asyncio
 import json
+import threading
+import time
 import uuid
+from collections import deque
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from httpx import ConnectError, HTTPError, HTTPStatusError, RequestError, TimeoutException
@@ -26,6 +29,8 @@ class CloudBackend:
         base_url: str = "https://api.meerkat.dev",
         timeout: float = 30.0,
         max_retries: int = 3,
+        buffer_size: int = 100,
+        flush_interval_ms: int = 100,
         **kwargs: Any,
     ):
         """
@@ -37,6 +42,8 @@ class CloudBackend:
             base_url: API base URL.
             timeout: Request timeout in seconds (default: 30s).
             max_retries: Maximum number of retries on failure (default: 3).
+            buffer_size: Maximum number of operations to buffer before auto-flush (default: 100).
+            flush_interval_ms: Auto-flush interval in milliseconds (default: 100ms).
             **kwargs: Additional HTTP client options.
         """
         self.api_key = api_key
@@ -44,6 +51,8 @@ class CloudBackend:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.max_retries = max_retries
+        self.buffer_size = buffer_size
+        self.flush_interval = flush_interval_ms / 1000.0  # Convert to seconds
 
         # HTTP client configuration
         headers = {
@@ -73,6 +82,20 @@ class CloudBackend:
             transport=async_transport,
             **kwargs,
         )
+
+        # Buffering setup
+        self._buffer: deque = deque()  # Queue of (operation_type, data) tuples
+        self._buffer_lock = threading.Lock()
+        self._last_flush_time = time.time()
+        self._flush_worker: Optional[threading.Thread] = None
+        self._stop_flush_worker = threading.Event()
+
+        # Start background flush worker
+        if buffer_size > 1:  # Only start worker if buffering is enabled
+            self._flush_worker = threading.Thread(
+                target=self._flush_worker_loop, daemon=True, name="meerkat-cloud-flush"
+            )
+            self._flush_worker.start()
 
     def _handle_http_error(self, error: Exception, operation: str) -> None:
         """Handle HTTP errors with informative messages."""
@@ -120,6 +143,108 @@ class CloudBackend:
                 f"Unexpected error during {operation}: {error}"
             ) from error
 
+    def _flush_worker_loop(self) -> None:
+        """Background worker that flushes buffer periodically."""
+        while not self._stop_flush_worker.is_set():
+            time.sleep(self.flush_interval)
+            with self._buffer_lock:
+                if self._buffer and (time.time() - self._last_flush_time) >= self.flush_interval:
+                    self._flush_buffer()
+
+    def _should_flush(self) -> bool:
+        """Check if buffer should be flushed based on size or time."""
+        return (
+            len(self._buffer) >= self.buffer_size
+            or (time.time() - self._last_flush_time) >= self.flush_interval
+        )
+
+    def _flush_buffer(self) -> None:
+        """
+        Flush all buffered operations to API via batch endpoints.
+
+        Must be called with _buffer_lock held.
+        """
+        if not self._buffer:
+            return
+
+        # Group operations by type for batch processing
+        traces_to_create: List[Dict[str, Any]] = []
+        traces_to_update: List[Dict[str, Any]] = []
+        spans_to_create: List[Dict[str, Any]] = []
+        spans_to_update: List[Dict[str, Any]] = []
+
+        for operation_type, data in self._buffer:
+            if operation_type == "create_trace":
+                traces_to_create.append(data)
+            elif operation_type == "update_trace":
+                traces_to_update.append(data)
+            elif operation_type == "add_span":
+                spans_to_create.append(data)
+            elif operation_type == "update_span":
+                spans_to_update.append(data)
+
+        # Send batched operations
+        try:
+            if traces_to_create:
+                self._batch_create_traces(traces_to_create)
+            if traces_to_update:
+                self._batch_update_traces(traces_to_update)
+            if spans_to_create:
+                self._batch_create_spans(spans_to_create)
+            if spans_to_update:
+                self._batch_update_spans(spans_to_update)
+
+            # Clear buffer and update flush time
+            self._buffer.clear()
+            self._last_flush_time = time.time()
+
+        except Exception as e:
+            # Log error but don't crash - will retry on next flush
+            print(f"Error flushing buffer: {e}")
+
+    def _buffer_operation(self, operation_type: str, data: Dict[str, Any]) -> None:
+        """Add operation to buffer and flush if needed."""
+        with self._buffer_lock:
+            self._buffer.append((operation_type, data))
+            if self._should_flush():
+                self._flush_buffer()
+
+    # ========== Batch API Methods ==========
+
+    def _batch_create_traces(self, traces: List[Dict[str, Any]]) -> List[str]:
+        """Create multiple traces in a single API call."""
+        try:
+            response = self.client.post("/v1/traces/batch", json={"traces": traces})
+            response.raise_for_status()
+            return response.json()["ids"]
+        except Exception as e:
+            self._handle_http_error(e, "batch_create_traces")
+
+    def _batch_update_traces(self, traces: List[Dict[str, Any]]) -> None:
+        """Update multiple traces in a single API call."""
+        try:
+            response = self.client.patch("/v1/traces/batch", json={"traces": traces})
+            response.raise_for_status()
+        except Exception as e:
+            self._handle_http_error(e, "batch_update_traces")
+
+    def _batch_create_spans(self, spans: List[Dict[str, Any]]) -> List[str]:
+        """Create multiple spans in a single API call."""
+        try:
+            response = self.client.post("/v1/spans/batch", json={"spans": spans})
+            response.raise_for_status()
+            return response.json()["ids"]
+        except Exception as e:
+            self._handle_http_error(e, "batch_create_spans")
+
+    def _batch_update_spans(self, spans: List[Dict[str, Any]]) -> None:
+        """Update multiple spans in a single API call."""
+        try:
+            response = self.client.patch("/v1/spans/batch", json={"spans": spans})
+            response.raise_for_status()
+        except Exception as e:
+            self._handle_http_error(e, "batch_update_spans")
+
     def create_trace(
         self,
         name: str,
@@ -157,12 +282,21 @@ class CloudBackend:
         if tags is not None:
             payload["tags"] = tags
 
-        try:
-            response = self.client.post("/v1/traces", json=payload)
-            response.raise_for_status()
-            return response.json()["id"]
-        except Exception as e:
-            self._handle_http_error(e, "create_trace")
+        # Buffer operation or send immediately if buffering disabled
+        if self.buffer_size > 1:
+            # Generate ID locally for buffering
+            trace_id = str(uuid.uuid4())
+            payload["id"] = trace_id
+            self._buffer_operation("create_trace", payload)
+            return trace_id
+        else:
+            # Send immediately and get ID from server
+            try:
+                response = self.client.post("/v1/traces", json=payload)
+                response.raise_for_status()
+                return response.json()["id"]
+            except Exception as e:
+                self._handle_http_error(e, "create_trace")
 
     def update_trace(
         self,
@@ -186,6 +320,7 @@ class CloudBackend:
             TimeoutError: If request times out.
         """
         payload = {
+            "id": trace_id,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
 
@@ -196,11 +331,15 @@ class CloudBackend:
         if metadata is not None:
             payload["metadata"] = metadata
 
-        try:
-            response = self.client.patch(f"/v1/traces/{trace_id}", json=payload)
-            response.raise_for_status()
-        except Exception as e:
-            self._handle_http_error(e, "update_trace")
+        # Buffer operation or send immediately if buffering disabled
+        if self.buffer_size > 1:
+            self._buffer_operation("update_trace", payload)
+        else:
+            try:
+                response = self.client.patch(f"/v1/traces/{trace_id}", json=payload)
+                response.raise_for_status()
+            except Exception as e:
+                self._handle_http_error(e, "update_trace")
 
     def add_span(
         self,
@@ -244,12 +383,21 @@ class CloudBackend:
         if metadata is not None:
             payload["metadata"] = metadata
 
-        try:
-            response = self.client.post(f"/v1/traces/{trace_id}/spans", json=payload)
-            response.raise_for_status()
-            return response.json()["id"]
-        except Exception as e:
-            self._handle_http_error(e, "add_span")
+        # Buffer operation or send immediately if buffering disabled
+        if self.buffer_size > 1:
+            # Generate ID locally for buffering
+            span_id = str(uuid.uuid4())
+            payload["id"] = span_id
+            self._buffer_operation("add_span", payload)
+            return span_id
+        else:
+            # Send immediately and get ID from server
+            try:
+                response = self.client.post(f"/v1/traces/{trace_id}/spans", json=payload)
+                response.raise_for_status()
+                return response.json()["id"]
+            except Exception as e:
+                self._handle_http_error(e, "add_span")
 
     def update_span(
         self,
@@ -270,21 +418,26 @@ class CloudBackend:
             ConnectionError: If network error or server error.
             TimeoutError: If request times out.
         """
-        payload = {}
+        payload = {"id": span_id}
 
         if output_data is not None:
             payload["output_data"] = output_data
         if metadata is not None:
             payload["metadata"] = metadata
 
-        if not payload:
+        # No-op if only ID (no actual data to update)
+        if len(payload) == 1:
             return
 
-        try:
-            response = self.client.patch(f"/v1/spans/{span_id}", json=payload)
-            response.raise_for_status()
-        except Exception as e:
-            self._handle_http_error(e, "update_span")
+        # Buffer operation or send immediately if buffering disabled
+        if self.buffer_size > 1:
+            self._buffer_operation("update_span", payload)
+        else:
+            try:
+                response = self.client.patch(f"/v1/spans/{span_id}", json=payload)
+                response.raise_for_status()
+            except Exception as e:
+                self._handle_http_error(e, "update_span")
 
     def get_trace(self, trace_id: str) -> Dict[str, Any]:
         """
@@ -349,15 +502,24 @@ class CloudBackend:
 
     def flush(self) -> None:
         """
-        Flush any pending buffered traces.
+        Flush any pending buffered operations to cloud API.
 
-        Note: Cloud backend sends traces immediately, so flush is a no-op.
-        This method exists for API compatibility with LocalBackend.
+        Forces immediate sending of all buffered traces/spans via batch endpoints.
         """
-        pass
+        with self._buffer_lock:
+            self._flush_buffer()
 
     def close(self) -> None:
         """Close HTTP clients and clean up resources."""
+        # Stop background flush worker
+        if self._flush_worker is not None:
+            self._stop_flush_worker.set()
+            self._flush_worker.join(timeout=2.0)
+
+        # Final flush of any remaining buffered operations
+        self.flush()
+
+        # Close HTTP clients
         self.client.close()
         # Async client needs to be closed in async context
         # Users should call await backend.async_client.aclose() if using async
