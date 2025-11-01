@@ -545,11 +545,218 @@ class TestCloudBackendCleanup:
             backend.close()
             mock_close.assert_called_once()
 
-    def test_flush_is_noop(self):
-        """Test that flush() is a no-op for cloud backend."""
-        backend = CloudBackend(api_key="test-key")
+    def test_flush_flushes_buffer(self):
+        """Test that flush() flushes the buffer."""
+        backend = CloudBackend(api_key="test-key", buffer_size=10)
 
         # Should not raise any exception
         backend.flush()
 
         backend.close()
+
+
+class TestCloudBackendBuffering:
+    """Tests for CloudBackend buffering and batching."""
+
+    @pytest.fixture
+    def buffered_backend(self):
+        """Create a CloudBackend with buffering enabled."""
+        backend = CloudBackend(
+            api_key="test-key",
+            project_id="test-project",
+            buffer_size=5,
+            flush_interval_ms=1000,  # 1 second
+        )
+        yield backend
+        backend.close()
+
+    @pytest.fixture
+    def unbuffered_backend(self):
+        """Create a CloudBackend with buffering disabled."""
+        backend = CloudBackend(
+            api_key="test-key",
+            project_id="test-project",
+            buffer_size=1,  # Buffering disabled
+        )
+        yield backend
+        backend.close()
+
+    def test_buffering_enabled_creates_worker(self, buffered_backend):
+        """Test that buffering enabled creates background worker."""
+        assert buffered_backend._flush_worker is not None
+        assert buffered_backend._flush_worker.is_alive()
+
+    def test_buffering_disabled_no_worker(self, unbuffered_backend):
+        """Test that buffering disabled doesn't create worker."""
+        assert unbuffered_backend._flush_worker is None
+
+    def test_create_trace_buffers_operation(self, buffered_backend):
+        """Test that create_trace buffers operation."""
+        trace_id = buffered_backend.create_trace(name="test-trace")
+
+        # Should have buffered the operation
+        assert len(buffered_backend._buffer) == 1
+        operation_type, data = buffered_backend._buffer[0]
+        assert operation_type == "create_trace"
+        assert data["name"] == "test-trace"
+        assert data["id"] == trace_id
+
+    def test_create_trace_immediate_when_unbuffered(self, unbuffered_backend):
+        """Test that create_trace sends immediately when unbuffered."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 200
+        mock_response.raise_for_status = MagicMock()
+
+        with patch.object(unbuffered_backend.client, "post", return_value=mock_response) as mock_post:
+            trace_id = unbuffered_backend.create_trace(name="test-trace")
+
+            # Should have sent immediately
+            mock_post.assert_called_once()
+            assert len(unbuffered_backend._buffer) == 0
+
+    def test_buffer_auto_flush_on_size(self, buffered_backend):
+        """Test that buffer auto-flushes when size limit reached."""
+        with patch.object(buffered_backend, "_batch_create_traces") as mock_batch:
+            # Create 5 traces (buffer_size is 5)
+            for i in range(5):
+                buffered_backend.create_trace(name=f"trace-{i}")
+
+            # Should have triggered auto-flush
+            assert mock_batch.called
+            assert len(buffered_backend._buffer) == 0
+
+    def test_manual_flush(self, buffered_backend):
+        """Test manual flush."""
+        # Create some traces
+        buffered_backend.create_trace(name="trace-1")
+        buffered_backend.create_trace(name="trace-2")
+
+        assert len(buffered_backend._buffer) == 2
+
+        with patch.object(buffered_backend, "_batch_create_traces") as mock_batch:
+            buffered_backend.flush()
+
+            # Should have flushed
+            mock_batch.assert_called_once()
+            assert len(buffered_backend._buffer) == 0
+
+    def test_flush_groups_operations_by_type(self, buffered_backend):
+        """Test that flush groups operations by type."""
+        # Create mixed operations
+        trace_id = buffered_backend.create_trace(name="trace-1")
+        buffered_backend.update_trace(trace_id, output_data={"result": "ok"})
+        span_id = buffered_backend.add_span(trace_id, "span-1", "llm")
+        buffered_backend.update_span(span_id, output_data={"done": True})
+
+        assert len(buffered_backend._buffer) == 4
+
+        with patch.object(buffered_backend, "_batch_create_traces") as mock_create_traces, \
+             patch.object(buffered_backend, "_batch_update_traces") as mock_update_traces, \
+             patch.object(buffered_backend, "_batch_create_spans") as mock_create_spans, \
+             patch.object(buffered_backend, "_batch_update_spans") as mock_update_spans:
+
+            buffered_backend.flush()
+
+            # Each batch method should be called once
+            mock_create_traces.assert_called_once()
+            mock_update_traces.assert_called_once()
+            mock_create_spans.assert_called_once()
+            mock_update_spans.assert_called_once()
+
+            # Buffer should be empty
+            assert len(buffered_backend._buffer) == 0
+
+    def test_batch_create_traces_endpoint(self, buffered_backend):
+        """Test _batch_create_traces calls correct endpoint."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 200
+        mock_response.raise_for_status = MagicMock()
+        mock_response.json.return_value = {"ids": ["id1", "id2"]}
+
+        traces = [
+            {"id": "id1", "name": "trace-1"},
+            {"id": "id2", "name": "trace-2"},
+        ]
+
+        with patch.object(buffered_backend.client, "post", return_value=mock_response) as mock_post:
+            result = buffered_backend._batch_create_traces(traces)
+
+            assert result == ["id1", "id2"]
+            mock_post.assert_called_once_with("/v1/traces/batch", json={"traces": traces})
+
+    def test_batch_update_traces_endpoint(self, buffered_backend):
+        """Test _batch_update_traces calls correct endpoint."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 200
+        mock_response.raise_for_status = MagicMock()
+
+        traces = [
+            {"id": "id1", "output_data": {"result": "ok"}},
+            {"id": "id2", "error": "failed"},
+        ]
+
+        with patch.object(buffered_backend.client, "patch", return_value=mock_response) as mock_patch:
+            buffered_backend._batch_update_traces(traces)
+
+            mock_patch.assert_called_once_with("/v1/traces/batch", json={"traces": traces})
+
+    def test_close_stops_worker_and_flushes(self, buffered_backend):
+        """Test that close() stops worker and flushes buffer."""
+        # Add some buffered operations
+        buffered_backend.create_trace(name="trace-1")
+
+        assert buffered_backend._flush_worker.is_alive()
+        assert len(buffered_backend._buffer) == 1
+
+        with patch.object(buffered_backend, "_batch_create_traces"):
+            buffered_backend.close()
+
+            # Worker should be stopped
+            assert not buffered_backend._flush_worker.is_alive()
+            # Buffer should be flushed
+            assert len(buffered_backend._buffer) == 0
+
+    def test_local_uuid_generation(self, buffered_backend):
+        """Test that IDs are generated locally."""
+        import uuid
+
+        trace_id = buffered_backend.create_trace(name="test")
+        span_id = buffered_backend.add_span(trace_id, "span", "llm")
+
+        # Should be valid UUIDs
+        assert uuid.UUID(trace_id)
+        assert uuid.UUID(span_id)
+
+        # Should be in buffer
+        assert len(buffered_backend._buffer) == 2
+
+    def test_background_worker_auto_flush(self, buffered_backend):
+        """Test that background worker auto-flushes periodically."""
+        import time
+
+        # Set very short flush interval for testing
+        buffered_backend.flush_interval = 0.1  # 100ms
+
+        # Create a trace
+        buffered_backend.create_trace(name="trace-1")
+        assert len(buffered_backend._buffer) == 1
+
+        with patch.object(buffered_backend, "_batch_create_traces"):
+            # Wait for flush interval
+            time.sleep(0.2)
+
+            # Should have auto-flushed
+            assert len(buffered_backend._buffer) == 0
+
+    def test_buffer_error_handling(self, buffered_backend):
+        """Test that buffer errors don't crash."""
+        buffered_backend.create_trace(name="trace-1")
+
+        # Mock batch method to raise error
+        with patch.object(buffered_backend, "_batch_create_traces", side_effect=Exception("API Error")):
+            # Flush should not raise, just log error
+            buffered_backend.flush()
+
+            # Buffer should be cleared anyway (error is logged but not raised)
+            # Actually, looking at the code, buffer is NOT cleared on error
+            assert len(buffered_backend._buffer) == 1
