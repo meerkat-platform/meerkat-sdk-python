@@ -272,6 +272,82 @@ class TestCloudBackendErrorHandling:
             with pytest.raises(ConnectionError, match="Cannot connect"):
                 backend.create_trace("test")
 
+    def test_400_bad_request_error(self, backend):
+        """Test handling of 400 bad request error."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 400
+        error = httpx.HTTPStatusError("Bad Request", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.client, "post", side_effect=error):
+            with pytest.raises(ConnectionError, match="HTTP 400 error"):
+                backend.create_trace("test")
+
+    def test_429_rate_limit_error(self, backend):
+        """Test handling of 429 rate limit error."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 429
+        error = httpx.HTTPStatusError("Too Many Requests", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.client, "get", side_effect=error):
+            with pytest.raises(ConnectionError, match="HTTP 429 error"):
+                backend.get_trace("trace-123")
+
+    def test_request_error(self, backend):
+        """Test handling of generic request error."""
+        error = httpx.RequestError("Network error")
+
+        with patch.object(backend.client, "post", side_effect=error):
+            with pytest.raises(ConnectionError, match="Request error"):
+                backend.create_trace("test")
+
+    def test_generic_exception(self, backend):
+        """Test handling of generic exception."""
+        error = RuntimeError("Unexpected error")
+
+        with patch.object(backend.client, "post", side_effect=error):
+            with pytest.raises(ConnectionError, match="Unexpected error"):
+                backend.create_trace("test")
+
+    def test_update_trace_error_handling(self, backend):
+        """Test error handling in update_trace."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 404
+        error = httpx.HTTPStatusError("Not Found", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.client, "patch", side_effect=error):
+            with pytest.raises(ValueError, match="Not found"):
+                backend.update_trace("nonexistent", output_data={"result": "test"})
+
+    def test_add_span_error_handling(self, backend):
+        """Test error handling in add_span."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 404
+        error = httpx.HTTPStatusError("Not Found", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.client, "post", side_effect=error):
+            with pytest.raises(ValueError, match="Not found"):
+                backend.add_span("nonexistent", "span", "llm")
+
+    def test_update_span_error_handling(self, backend):
+        """Test error handling in update_span."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 404
+        error = httpx.HTTPStatusError("Not Found", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.client, "patch", side_effect=error):
+            with pytest.raises(ValueError, match="Not found"):
+                backend.update_span("nonexistent", output_data={"result": "test"})
+
+    def test_list_traces_error_handling(self, backend):
+        """Test error handling in list_traces."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 500
+        error = httpx.HTTPStatusError("Server Error", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.client, "get", side_effect=error):
+            with pytest.raises(ConnectionError, match="server error"):
+                backend.list_traces()
+
 
 @pytest.mark.asyncio
 class TestCloudBackendAsync:
@@ -343,6 +419,119 @@ class TestCloudBackendAsync:
 
             assert len(traces) == 2
             mock_get.assert_called_once()
+
+    async def test_add_span_async(self, backend, mock_async_response):
+        """Test adding a span asynchronously."""
+        mock_async_response.json.return_value = {"id": "async-span-789"}
+
+        with patch.object(
+            backend.async_client, "post", return_value=mock_async_response
+        ) as mock_post:
+            span_id = await backend.add_span_async(
+                trace_id="trace-123",
+                name="async-span",
+                span_type="llm",
+                input_data={"prompt": "test"},
+                output_data={"completion": "done"},
+                metadata={"tokens": 100},
+            )
+
+            assert span_id == "async-span-789"
+            mock_post.assert_called_once()
+            call_args = mock_post.call_args
+            assert call_args[0][0] == "/v1/traces/trace-123/spans"
+            payload = call_args[1]["json"]
+            assert payload["trace_id"] == "trace-123"
+            assert payload["name"] == "async-span"
+            assert payload["span_type"] == "llm"
+            assert payload["input_data"] == {"prompt": "test"}
+            assert payload["output_data"] == {"completion": "done"}
+            assert payload["metadata"] == {"tokens": 100}
+
+    async def test_update_span_async(self, backend, mock_async_response):
+        """Test updating a span asynchronously."""
+        with patch.object(
+            backend.async_client, "patch", return_value=mock_async_response
+        ) as mock_patch:
+            await backend.update_span_async(
+                span_id="span-456",
+                output_data={"result": "async_ok"},
+                metadata={"duration": 456},
+            )
+
+            mock_patch.assert_called_once()
+            call_args = mock_patch.call_args
+            assert call_args[0][0] == "/v1/spans/span-456"
+            payload = call_args[1]["json"]
+            assert payload["output_data"] == {"result": "async_ok"}
+            assert payload["metadata"] == {"duration": 456}
+
+    async def test_update_span_async_no_op_on_empty(self, backend):
+        """Test that update_span_async does nothing if no data provided."""
+        with patch.object(backend.async_client, "patch") as mock_patch:
+            await backend.update_span_async(span_id="span-456")
+            mock_patch.assert_not_called()
+
+    async def test_flush_async(self, backend):
+        """Test flush_async is a no-op."""
+        # Should not raise any exception
+        await backend.flush_async()
+
+    async def test_create_trace_async_error_handling(self, backend):
+        """Test error handling in create_trace_async."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 401
+        error = httpx.HTTPStatusError("Unauthorized", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.async_client, "post", side_effect=error):
+            with pytest.raises(ValueError, match="Authentication failed"):
+                await backend.create_trace_async("test")
+
+    async def test_update_trace_async_error_handling(self, backend):
+        """Test error handling in update_trace_async."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 404
+        error = httpx.HTTPStatusError("Not Found", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.async_client, "patch", side_effect=error):
+            with pytest.raises(ValueError, match="Not found"):
+                await backend.update_trace_async("nonexistent", output_data={"result": "test"})
+
+    async def test_add_span_async_error_handling(self, backend):
+        """Test error handling in add_span_async."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 500
+        error = httpx.HTTPStatusError("Server Error", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.async_client, "post", side_effect=error):
+            with pytest.raises(ConnectionError, match="server error"):
+                await backend.add_span_async("trace-123", "span", "llm")
+
+    async def test_update_span_async_error_handling(self, backend):
+        """Test error handling in update_span_async."""
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 403
+        error = httpx.HTTPStatusError("Forbidden", request=MagicMock(), response=mock_response)
+
+        with patch.object(backend.async_client, "patch", side_effect=error):
+            with pytest.raises(ValueError, match="Permission denied"):
+                await backend.update_span_async("span-456", output_data={"result": "test"})
+
+    async def test_get_trace_async_error_handling(self, backend):
+        """Test error handling in get_trace_async."""
+        error = httpx.TimeoutException("Timeout")
+
+        with patch.object(backend.async_client, "get", side_effect=error):
+            with pytest.raises(TimeoutError, match="Request timeout"):
+                await backend.get_trace_async("trace-123")
+
+    async def test_list_traces_async_error_handling(self, backend):
+        """Test error handling in list_traces_async."""
+        error = httpx.ConnectError("Connection failed")
+
+        with patch.object(backend.async_client, "get", side_effect=error):
+            with pytest.raises(ConnectionError, match="Cannot connect"):
+                await backend.list_traces_async()
 
 
 class TestCloudBackendCleanup:
