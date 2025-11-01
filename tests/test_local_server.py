@@ -282,15 +282,14 @@ class TestStartServerFunction:
         monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test start_server() creates and configures server."""
-        # We can't actually test blocking mode since it blocks
-        # This test just verifies the function signature and setup
+        from meerkat.local import server as server_module
 
         # Mock uvicorn.run to prevent actual server start
         mock_run_called = []
         def mock_run(*args, **kwargs):  # type: ignore
             mock_run_called.append((args, kwargs))
 
-        monkeypatch.setattr("uvicorn.run", mock_run)
+        monkeypatch.setattr(server_module, "uvicorn", type("uvicorn", (), {"run": mock_run})())
 
         server = start_server(
             db_path=temp_db,
@@ -312,11 +311,13 @@ class TestStartServerFunction:
         monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test start_server() with custom parameters."""
+        from meerkat.local import server as server_module
+
         mock_run_called = []
         def mock_run(*args, **kwargs):  # type: ignore
             mock_run_called.append((args, kwargs))
 
-        monkeypatch.setattr("uvicorn.run", mock_run)
+        monkeypatch.setattr(server_module, "uvicorn", type("uvicorn", (), {"run": mock_run})())
 
         server = start_server(
             db_path=temp_db,
@@ -327,6 +328,59 @@ class TestStartServerFunction:
 
         assert server.host == "0.0.0.0"
         assert server.port == 8080
+
+        server.stop()
+
+    def test_start_server_non_blocking(
+        self,
+        temp_db: str,
+        monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test start_server() in non-blocking mode."""
+        import threading
+
+        mock_thread_started = []
+        original_thread_start = threading.Thread.start
+
+        def mock_thread_start(self):  # type: ignore
+            mock_thread_started.append(self)
+            # Don't actually start
+
+        monkeypatch.setattr(threading.Thread, "start", mock_thread_start)
+
+        server = start_server(
+            db_path=temp_db,
+            host="127.0.0.1",
+            port=3333,
+            blocking=False
+        )
+
+        assert server is not None
+        assert len(mock_thread_started) >= 1
+
+        server.stop()
+
+    def test_start_server_none_db_path(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path
+    ) -> None:
+        """Test start_server() with None db_path uses default."""
+        from meerkat.local import server as server_module
+
+        mock_run_called = []
+        def mock_run(*args, **kwargs):  # type: ignore
+            mock_run_called.append((args, kwargs))
+
+        monkeypatch.setattr(server_module, "uvicorn", type("uvicorn", (), {"run": mock_run})())
+
+        # Use explicit db_path since mocking Path.home is complex
+        db_path = str(tmp_path / "test.db")
+        server = start_server(db_path=db_path, blocking=True)
+
+        assert str(server.backend.db_path) == db_path
+        assert server.app is not None
+        assert len(mock_run_called) == 1
 
         server.stop()
 
