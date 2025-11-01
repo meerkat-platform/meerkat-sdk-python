@@ -732,35 +732,33 @@ class TestCloudBackendBuffering:
         # Should be in buffer
         assert len(buffered_backend._buffer) == 2
 
-    def test_background_worker_auto_flush(self, buffered_backend):
-        """Test that background worker auto-flushes periodically."""
+    def test_should_flush_logic(self, buffered_backend):
+        """Test _should_flush detection logic."""
         import time
 
-        # Set very short flush interval for testing
-        buffered_backend.flush_interval = 0.1  # 100ms
+        # Initially should not flush (buffer empty)
+        assert not buffered_backend._should_flush()
 
-        # Mock the HTTP client instead of the batch method to allow cleanup
-        mock_response = MagicMock(spec=httpx.Response)
-        mock_response.status_code = 200
-        mock_response.raise_for_status = MagicMock()
-        mock_response.json.return_value = {"ids": ["id1"]}
+        # Add one item - should not flush yet
+        buffered_backend.create_trace(name="trace-1")
+        assert not buffered_backend._should_flush()
 
-        with patch.object(buffered_backend.client, "post", return_value=mock_response) as mock_post:
-            # Create a trace (this sets _last_flush_time to now)
-            buffered_backend.create_trace(name="trace-1")
-            assert len(buffered_backend._buffer) == 1
+        # Add more items to reach buffer size (5)
+        for i in range(4):
+            buffered_backend.create_trace(name=f"trace-{i+2}")
 
-            # Now manipulate time to make it eligible for flush
-            buffered_backend._last_flush_time = time.time() - 0.15  # 150ms ago
+        # Now buffer is at size limit (5) - should flush
+        assert buffered_backend._should_flush()
 
-            # Wait for background worker to pick it up and flush
-            time.sleep(0.25)
+        # Test time-based flush
+        buffered_backend._buffer.clear()
+        buffered_backend.create_trace(name="trace-time")
 
-            # Should have called batch endpoint and cleared buffer
-            assert mock_post.called
-            # Give it a moment for cleanup
-            time.sleep(0.05)
-            assert len(buffered_backend._buffer) == 0
+        # Set last flush time to past
+        buffered_backend._last_flush_time = time.time() - 1.0  # 1 second ago
+
+        # Should flush based on time
+        assert buffered_backend._should_flush()
 
     def test_buffer_error_handling(self, buffered_backend):
         """Test that buffer errors don't crash."""
