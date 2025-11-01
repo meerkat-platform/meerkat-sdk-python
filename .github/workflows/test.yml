@@ -40,6 +40,9 @@ jobs:
         with:
           GITHUB_TOKEN: ${{ github.token }}
 
+      - name: Debug coverage outputs
+        run: echo "${{ toJSON(steps.coverage_comment.outputs) }}"
+
       - name: Check total coverage
         if: ${{ steps.coverage_comment.outputs.new_percent_covered < 60 }}
         run: |
