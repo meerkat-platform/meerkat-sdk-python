@@ -269,11 +269,7 @@ class CloudBackend:
             ConnectionError: If network error or server error.
             TimeoutError: If request times out.
         """
-        # Generate ID locally for immediate return
-        trace_id = str(uuid.uuid4())
-
         payload = {
-            "id": trace_id,
             "project_id": self.project_id,
             "name": name,
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -288,15 +284,19 @@ class CloudBackend:
 
         # Buffer operation or send immediately if buffering disabled
         if self.buffer_size > 1:
+            # Generate ID locally for buffering
+            trace_id = str(uuid.uuid4())
+            payload["id"] = trace_id
             self._buffer_operation("create_trace", payload)
+            return trace_id
         else:
+            # Send immediately and get ID from server
             try:
                 response = self.client.post("/v1/traces", json=payload)
                 response.raise_for_status()
+                return response.json()["id"]
             except Exception as e:
                 self._handle_http_error(e, "create_trace")
-
-        return trace_id
 
     def update_trace(
         self,
@@ -369,11 +369,7 @@ class CloudBackend:
             ConnectionError: If network error or server error.
             TimeoutError: If request times out.
         """
-        # Generate ID locally for immediate return
-        span_id = str(uuid.uuid4())
-
         payload = {
-            "id": span_id,
             "trace_id": trace_id,
             "name": name,
             "span_type": span_type,
@@ -389,15 +385,19 @@ class CloudBackend:
 
         # Buffer operation or send immediately if buffering disabled
         if self.buffer_size > 1:
+            # Generate ID locally for buffering
+            span_id = str(uuid.uuid4())
+            payload["id"] = span_id
             self._buffer_operation("add_span", payload)
+            return span_id
         else:
+            # Send immediately and get ID from server
             try:
                 response = self.client.post(f"/v1/traces/{trace_id}/spans", json=payload)
                 response.raise_for_status()
+                return response.json()["id"]
             except Exception as e:
                 self._handle_http_error(e, "add_span")
-
-        return span_id
 
     def update_span(
         self,

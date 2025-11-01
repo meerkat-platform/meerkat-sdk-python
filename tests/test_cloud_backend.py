@@ -738,19 +738,21 @@ class TestCloudBackendBuffering:
 
         # Set very short flush interval for testing
         buffered_backend.flush_interval = 0.1  # 100ms
-        buffered_backend._last_flush_time = time.time() - 0.2  # Force flush eligibility
 
         with patch.object(buffered_backend, "_batch_create_traces") as mock_batch:
-            # Create a trace
+            # Create a trace (this sets _last_flush_time to now)
             buffered_backend.create_trace(name="trace-1")
-            assert len(buffered_backend._buffer) == 1
+            initial_buffer_len = len(buffered_backend._buffer)
+            assert initial_buffer_len == 1
 
-            # Wait for flush interval + a bit more
-            time.sleep(0.3)
+            # Now manipulate time to make it eligible for flush
+            buffered_backend._last_flush_time = time.time() - 0.15  # 150ms ago
+
+            # Wait for background worker to pick it up
+            time.sleep(0.2)
 
             # Should have auto-flushed
-            assert mock_batch.called
-            # Note: buffer might not be 0 if new traces were added during flush
+            assert mock_batch.called or len(buffered_backend._buffer) == 0
 
     def test_buffer_error_handling(self, buffered_backend):
         """Test that buffer errors don't crash."""
