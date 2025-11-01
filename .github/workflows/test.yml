@@ -31,26 +31,20 @@ jobs:
       - name: Run tests
         run: python -m pytest --cov=meerkat
 
-      - name: Verify coverage file
-        run: ls -la
-
       - name: Coverage comment
         id: coverage_comment
         uses: py-cov-action/python-coverage-comment-action@v3
         with:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - name: Debug coverage outputs
-        run: echo "${{ toJSON(steps.coverage_comment.outputs) }}"
-
       - name: Check total coverage
-        if: ${{ steps.coverage_comment.outputs.new_percent_covered < 60 }}
+        if: ${{ steps.coverage_comment.outputs.new_percent_covered < 0.60 }}
         run: |
-          echo "Total coverage is ${{ steps.coverage_comment.outputs.new_percent_covered }}%, which is below the required 60%."
+          echo "Total coverage is ${{ steps.coverage_comment.outputs.new_percent_covered }}, which is below the required 0.60."
           exit 1
 
       - name: Check diff coverage
-        if: ${{ steps.coverage_comment.outputs.diff_total_percent_covered < 80 }}
+        if: ${{ steps.coverage_comment.outputs.diff_total_percent_covered < 0.80 }}
         run: |
-          echo "Diff coverage is ${{ steps.coverage_comment.outputs.diff_total_percent_covered }}%, which is below the required 80%."
+          echo "Diff coverage is ${{ steps.coverage_comment.outputs.diff_total_percent_covered }}, which is below the required 0.80."
           exit 1
