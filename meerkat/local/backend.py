@@ -2,6 +2,7 @@
 Local Backend - SQLite-based storage for local mode.
 """
 
+import asyncio
 import atexit
 import json
 import sqlite3
@@ -9,6 +10,7 @@ import threading
 import time
 import uuid
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -73,6 +75,9 @@ class LocalBackend:
         self._last_flush_time = time.time()
         self._flush_thread: Optional[threading.Thread] = None
         self._shutdown = False
+
+        # Thread pool for async operations
+        self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="meerkat-async")
 
         # Start background flush thread
         self._start_flush_thread()
@@ -290,6 +295,9 @@ class LocalBackend:
         with self._buffer_lock:
             if self._buffer:
                 self._flush_buffer()
+
+        # Shutdown executor
+        self._executor.shutdown(wait=True, cancel_futures=False)
 
         self.conn.close()
 
@@ -626,3 +634,186 @@ class LocalBackend:
     def close(self) -> None:
         """Close database connection."""
         self._cleanup()
+
+    # ========== Async Methods ==========
+
+    async def create_trace_async(
+        self,
+        name: str,
+        input_data: Any = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        tags: Optional[List[str]] = None,
+    ) -> str:
+        """
+        Create a new trace asynchronously.
+
+        This is a non-blocking async wrapper around create_trace().
+        The operation is executed in a thread pool to avoid blocking the event loop.
+
+        Args:
+            name: Trace name/identifier.
+            input_data: Input data for the trace.
+            metadata: Optional metadata dictionary.
+            tags: Optional list of tags.
+
+        Returns:
+            Trace ID.
+        """
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            self._executor,
+            self.create_trace,
+            name,
+            input_data,
+            metadata,
+            tags,
+        )
+
+    async def update_trace_async(
+        self,
+        trace_id: str,
+        output_data: Any = None,
+        error: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """
+        Update an existing trace asynchronously.
+
+        This is a non-blocking async wrapper around update_trace().
+
+        Args:
+            trace_id: Trace ID to update.
+            output_data: Output data from the trace.
+            error: Error message if the trace failed.
+            metadata: Additional metadata to merge.
+        """
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            self._executor,
+            self.update_trace,
+            trace_id,
+            output_data,
+            error,
+            metadata,
+        )
+
+    async def add_span_async(
+        self,
+        trace_id: str,
+        name: str,
+        span_type: str,
+        input_data: Any = None,
+        output_data: Any = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """
+        Add a span to a trace asynchronously.
+
+        This is a non-blocking async wrapper around add_span().
+
+        Args:
+            trace_id: Parent trace ID.
+            name: Span name.
+            span_type: Type of span (e.g., "llm", "tool", "agent").
+            input_data: Span input.
+            output_data: Span output.
+            metadata: Optional metadata.
+
+        Returns:
+            Span ID.
+        """
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            self._executor,
+            self.add_span,
+            trace_id,
+            name,
+            span_type,
+            input_data,
+            output_data,
+            metadata,
+        )
+
+    async def update_span_async(
+        self,
+        span_id: str,
+        output_data: Any = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """
+        Update an existing span asynchronously.
+
+        This is a non-blocking async wrapper around update_span().
+
+        Args:
+            span_id: Span ID to update.
+            output_data: Span output data.
+            metadata: Optional metadata to merge with existing.
+        """
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            self._executor,
+            self.update_span,
+            span_id,
+            output_data,
+            metadata,
+        )
+
+    async def get_trace_async(self, trace_id: str) -> Dict[str, Any]:
+        """
+        Retrieve a trace by ID asynchronously.
+
+        This is a non-blocking async wrapper around get_trace().
+
+        Args:
+            trace_id: Trace ID to retrieve.
+
+        Returns:
+            Trace data dictionary.
+        """
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            self._executor,
+            self.get_trace,
+            trace_id,
+        )
+
+    async def list_traces_async(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        filters: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        List traces with optional filters asynchronously.
+
+        This is a non-blocking async wrapper around list_traces().
+
+        Args:
+            limit: Maximum number of traces to return (default 50).
+            offset: Number of traces to skip for pagination (default 0).
+            filters: Optional filter criteria.
+
+        Returns:
+            List of trace dictionaries.
+        """
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            self._executor,
+            self.list_traces,
+            limit,
+            offset,
+            filters,
+        )
+
+    async def flush_async(self) -> None:
+        """
+        Flush pending changes to disk asynchronously.
+
+        This is a non-blocking async wrapper around flush().
+        """
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            self._executor,
+            self.flush,
+        )
