@@ -245,6 +245,32 @@ class TestLocalServer:
 
         server.stop()
 
+    def test_server_run_server_method(self, temp_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test _run_server() method executes uvicorn with correct params."""
+        from meerkat.local import server as server_module
+
+        mock_run_called = []
+        def mock_uvicorn_run(*args, **kwargs):  # type: ignore
+            mock_run_called.append((args, kwargs))
+
+        # Mock uvicorn.run
+        mock_uvicorn = type("MockUvicorn", (), {"run": mock_uvicorn_run})()
+        monkeypatch.setattr(server_module, "uvicorn", mock_uvicorn)
+
+        server = LocalServer(db_path=temp_db)
+
+        # Directly call _run_server
+        server._run_server()
+
+        # Verify uvicorn.run was called
+        assert len(mock_run_called) == 1
+        args, kwargs = mock_run_called[0]
+        assert kwargs["host"] == server.host
+        assert kwargs["port"] == server.port
+        assert kwargs["log_level"] == "warning"
+
+        server.stop()
+
     def test_server_stop(self, temp_db: str) -> None:
         """Test server.stop() sets shutdown flag and closes backend."""
         server = LocalServer(db_path=temp_db)
@@ -333,6 +359,19 @@ class TestLocalServer:
         assert data["count"] == 1
         assert data["traces"][0]["name"] == "Test Trace 1"
 
+    def test_list_traces_error_handling(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test /api/traces handles errors gracefully."""
+        # Mock list_traces to raise an exception
+        def mock_list_traces(*args, **kwargs):  # type: ignore
+            raise Exception("Database error")
+
+        monkeypatch.setattr("meerkat.local.backend.LocalBackend.list_traces", mock_list_traces)
+
+        response = client.get("/api/traces")
+
+        assert response.status_code == 500
+        assert "detail" in response.json()
+
     def test_list_traces_limit_validation(self, client: TestClient) -> None:
         """Test /api/traces validates limit parameter."""
         # Limit too high (max 1000)
@@ -370,6 +409,19 @@ class TestLocalServer:
         assert response.status_code == 404
         assert "detail" in response.json()
 
+    def test_get_trace_error_handling(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test /api/traces/{id} handles generic errors."""
+        # Mock get_trace to raise generic exception
+        def mock_get_trace(*args, **kwargs):  # type: ignore
+            raise Exception("Database connection error")
+
+        monkeypatch.setattr("meerkat.local.backend.LocalBackend.get_trace", mock_get_trace)
+
+        response = client.get("/api/traces/some-id")
+
+        assert response.status_code == 500
+        assert "detail" in response.json()
+
     def test_stats_endpoint(self, client: TestClient) -> None:
         """Test /api/stats endpoint."""
         response = client.get("/api/stats")
@@ -384,6 +436,7 @@ class TestLocalServer:
         assert data["total_traces"] == 2
         assert data["total_spans"] == 2
         assert data["database_path"].endswith(".db")
+
 
 
 class TestStartServerFunction:
