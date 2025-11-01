@@ -169,6 +169,56 @@ client.flush()  # Ensures all buffered writes complete
 - **Default (10-50 traces/sec)**: `buffer_size=100, flush_interval_ms=100`
 - **Immediate writes (debugging)**: `buffer_size=1, flush_interval_ms=10`
 
+### Async Support
+
+For async/await code, use async methods to avoid blocking the event loop:
+
+```python
+import meerkat
+import asyncio
+
+client = meerkat.init()
+
+async def my_async_workflow():
+    # Create trace asynchronously
+    trace_id = await client.trace_async(
+        name="async-operation",
+        input_data={"query": "test"},
+        tags=["async"]
+    )
+
+    # Add spans
+    span_id = await client.add_span_async(
+        trace_id=trace_id,
+        name="llm-call",
+        span_type="llm",
+        input_data={"prompt": "..."}
+    )
+
+    # Update asynchronously
+    await client.update_span_async(
+        span_id=span_id,
+        output_data={"response": "..."}
+    )
+
+    await client.update_trace_async(
+        trace_id=trace_id,
+        output_data={"result": "success"}
+    )
+
+    # Flush asynchronously
+    await client.flush_async()
+
+# Async context manager
+async with client as c:
+    trace_id = await c.trace_async("context-test")
+```
+
+**Async Benefits:**
+- **Non-blocking** - Operations execute in thread pool, don't block event loop
+- **Concurrent** - Create multiple traces in parallel with `asyncio.gather()`
+- **Compatible** - Mix sync and async methods freely
+
 ---
 
 ## 🏗️ Architecture
