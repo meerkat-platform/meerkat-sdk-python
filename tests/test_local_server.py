@@ -146,6 +146,8 @@ class TestLocalServer:
         assert server.port == 3333
         assert server.backend is not None
         assert server.app is not None
+        assert server._server_thread is None
+        assert server._should_stop is not None
 
         server.stop()
 
@@ -158,11 +160,122 @@ class TestLocalServer:
 
         server.stop()
 
+    def test_server_backend_integration(self, temp_db: str) -> None:
+        """Test server properly initializes backend."""
+        server = LocalServer(db_path=temp_db)
+
+        # Verify backend is initialized
+        assert server.backend is not None
+        assert str(server.backend.db_path) == temp_db
+        assert server.backend.project_id == "default"
+        assert server.backend.buffer_size == 1
+
+        server.stop()
+
+    def test_server_create_app(self, temp_db: str) -> None:
+        """Test _create_app creates FastAPI app with all endpoints."""
+        server = LocalServer(db_path=temp_db)
+
+        # Check app is FastAPI instance
+        assert server.app is not None
+
+        # Get routes
+        routes = [route.path for route in server.app.routes]
+
+        # Verify all endpoints exist
+        assert "/health" in routes
+        assert "/api/traces" in routes
+        assert "/api/traces/{trace_id}" in routes
+        assert "/api/stats" in routes
+
+        server.stop()
+
+    def test_server_start_blocking_mode(
+        self, temp_db: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test server.start() in blocking mode."""
+        from meerkat.local import server as server_module
+
+        mock_run_called = []
+        def mock_run(*args, **kwargs):  # type: ignore
+            mock_run_called.append((args, kwargs))
+
+        # Mock uvicorn module
+        mock_uvicorn = type("uvicorn", (), {"run": mock_run})()
+        monkeypatch.setattr(server_module, "uvicorn", mock_uvicorn)
+
+        server = LocalServer(db_path=temp_db)
+        server.start(blocking=True)
+
+        # Verify uvicorn.run was called with correct parameters
+        assert len(mock_run_called) == 1
+        args, kwargs = mock_run_called[0]
+        assert kwargs["host"] == "127.0.0.1"
+        assert kwargs["port"] == 3333
+        assert kwargs["log_level"] == "info"
+
+        server.stop()
+
+    def test_server_start_non_blocking_mode(
+        self, temp_db: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test server.start() in non-blocking mode."""
+        import threading
+
+        mock_threads = []
+        original_thread_init = threading.Thread.__init__
+        original_thread_start = threading.Thread.start
+
+        def mock_thread_init(self, *args, **kwargs):  # type: ignore
+            original_thread_init(self, *args, **kwargs)
+
+        def mock_thread_start(self):  # type: ignore
+            mock_threads.append(self)
+            # Don't actually start
+
+        monkeypatch.setattr(threading.Thread, "__init__", mock_thread_init)
+        monkeypatch.setattr(threading.Thread, "start", mock_thread_start)
+
+        server = LocalServer(db_path=temp_db)
+        server.start(blocking=False)
+
+        # Verify a thread was created for the server
+        assert server._server_thread is not None
+        assert any(t.name == "meerkat-server" for t in mock_threads)
+
+        server.stop()
+
+    def test_server_stop(self, temp_db: str) -> None:
+        """Test server.stop() sets shutdown flag and closes backend."""
+        server = LocalServer(db_path=temp_db)
+
+        # Before stop
+        assert not server._should_stop.is_set()
+        assert server.backend.conn is not None
+
+        # Call stop
+        server.stop()
+
+        # After stop
+        assert server._should_stop.is_set()
+
     def test_server_missing_fastapi(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test server raises ImportError when FastAPI not available."""
-        # This test can't actually run if FastAPI is installed
-        # but documents expected behavior
-        pass
+        # Simulate FastAPI not being available
+        import meerkat.local.server as server_module
+
+        original_available = server_module.FASTAPI_AVAILABLE
+
+        try:
+            # Set FASTAPI_AVAILABLE to False
+            monkeypatch.setattr(server_module, "FASTAPI_AVAILABLE", False)
+
+            # Should raise ImportError
+            with pytest.raises(ImportError, match="FastAPI and uvicorn are required"):
+                LocalServer(db_path="/tmp/test.db")
+        finally:
+            # Restore
+            monkeypatch.setattr(server_module, "FASTAPI_AVAILABLE", original_available)
 
     def test_health_endpoint(self, client: TestClient) -> None:
         """Test /health endpoint returns OK."""
