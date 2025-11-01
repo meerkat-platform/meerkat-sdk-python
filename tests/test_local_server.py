@@ -9,7 +9,7 @@ import json
 import pytest
 import tempfile
 from pathlib import Path
-from typing import Generator
+from typing import TYPE_CHECKING, Any, Generator
 
 # Conditionally import FastAPI dependencies
 try:
@@ -17,6 +17,11 @@ try:
     FASTAPI_AVAILABLE = True
 except ImportError:
     FASTAPI_AVAILABLE = False
+    # Define a dummy TestClient for type hints when FastAPI not installed
+    if TYPE_CHECKING:
+        from fastapi.testclient import TestClient
+    else:
+        TestClient = Any
 
 from meerkat.local.backend import LocalBackend
 from meerkat.local.server import LocalServer, start_server
