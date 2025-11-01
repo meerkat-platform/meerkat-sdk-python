@@ -739,20 +739,28 @@ class TestCloudBackendBuffering:
         # Set very short flush interval for testing
         buffered_backend.flush_interval = 0.1  # 100ms
 
-        with patch.object(buffered_backend, "_batch_create_traces") as mock_batch:
+        # Mock the HTTP client instead of the batch method to allow cleanup
+        mock_response = MagicMock(spec=httpx.Response)
+        mock_response.status_code = 200
+        mock_response.raise_for_status = MagicMock()
+        mock_response.json.return_value = {"ids": ["id1"]}
+
+        with patch.object(buffered_backend.client, "post", return_value=mock_response) as mock_post:
             # Create a trace (this sets _last_flush_time to now)
             buffered_backend.create_trace(name="trace-1")
-            initial_buffer_len = len(buffered_backend._buffer)
-            assert initial_buffer_len == 1
+            assert len(buffered_backend._buffer) == 1
 
             # Now manipulate time to make it eligible for flush
             buffered_backend._last_flush_time = time.time() - 0.15  # 150ms ago
 
-            # Wait for background worker to pick it up
-            time.sleep(0.2)
+            # Wait for background worker to pick it up and flush
+            time.sleep(0.25)
 
-            # Should have auto-flushed
-            assert mock_batch.called or len(buffered_backend._buffer) == 0
+            # Should have called batch endpoint and cleared buffer
+            assert mock_post.called
+            # Give it a moment for cleanup
+            time.sleep(0.05)
+            assert len(buffered_backend._buffer) == 0
 
     def test_buffer_error_handling(self, buffered_backend):
         """Test that buffer errors don't crash."""
