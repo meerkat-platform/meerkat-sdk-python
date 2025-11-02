@@ -410,6 +410,63 @@ class TestCLIClean:
                 # Cleanup
                 expected_db.unlink(missing_ok=True)
 
+    def test_clean_no_database_exists(self, capsys: pytest.CaptureFixture) -> None:
+        """Test clean command when database doesn't exist."""
+        from meerkat.cli import main
+        import tempfile
+
+        # Mock Path.home to point to a directory without database
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch("meerkat.cli.Path.home") as mock_home:
+                mock_home.return_value = Path(tmpdir)
+
+                sys.argv = ["meerkat", "clean", "--days", "30"]
+                main()
+
+                captured = capsys.readouterr()
+                assert "No database found. Nothing to clean." in captured.out
+
+    def test_clean_database_error(
+        self, temp_db: str, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Test clean command handles database errors gracefully."""
+        from meerkat.local.backend import LocalBackend
+        from meerkat.cli import main
+        import sqlite3
+
+        # Create test database
+        backend = LocalBackend(db_path=temp_db)
+        backend.create_trace(name="Test", input_data={})
+        backend.flush()
+        backend.close()
+
+        # Mock Path.home to return temp directory
+        with patch("meerkat.cli.Path.home") as mock_home:
+            mock_home.return_value = Path(temp_db).parent
+            # Rename temp db to expected name
+            expected_db = Path(temp_db).parent / ".meerkat" / "meerkat.db"
+            expected_db.parent.mkdir(exist_ok=True)
+            Path(temp_db).rename(expected_db)
+
+            try:
+                # Corrupt the database to force an error
+                # Write invalid data to make it unreadable
+                with open(expected_db, "wb") as f:
+                    f.write(b"CORRUPTED DATABASE")
+
+                # Run clean - should handle error gracefully
+                with pytest.raises(SystemExit) as exc_info:
+                    sys.argv = ["meerkat", "clean", "--days", "30"]
+                    main()
+
+                assert exc_info.value.code == 1
+                captured = capsys.readouterr()
+                assert "Error cleaning database" in captured.out
+
+            finally:
+                # Cleanup
+                expected_db.unlink(missing_ok=True)
+
 
 class TestCLIUI:
     """Test 'meerkat ui' command."""
