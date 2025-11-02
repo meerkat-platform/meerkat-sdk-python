@@ -183,7 +183,7 @@ class TestLocalServer:
         routes = [route.path for route in server.app.routes]
 
         # Verify all endpoints exist
-        assert "/health" in routes
+        assert "/api/health" in routes
         assert "/api/traces" in routes
         assert "/api/traces/{trace_id}" in routes
         assert "/api/stats" in routes
@@ -302,8 +302,8 @@ class TestLocalServer:
         server.stop()
 
     def test_health_endpoint(self, client: TestClient) -> None:
-        """Test /health endpoint returns OK."""
-        response = client.get("/health")
+        """Test /api/health endpoint returns OK."""
+        response = client.get("/api/health")
 
         assert response.status_code == 200
         data = response.json()
@@ -322,9 +322,9 @@ class TestLocalServer:
         assert "offset" in data
         assert "count" in data
 
-        assert data["limit"] == 50  # Default limit
+        assert data["limit"] == 100  # Default limit
         assert data["offset"] == 0  # Default offset
-        assert data["count"] == 2  # Two traces in test data
+        assert data["count"] == 2  # Total count of traces
         assert len(data["traces"]) == 2
 
     def test_list_traces_with_pagination(self, client: TestClient) -> None:
@@ -336,15 +336,15 @@ class TestLocalServer:
 
         assert data["limit"] == 1
         assert data["offset"] == 0
-        assert data["count"] == 1
-        assert len(data["traces"]) == 1
+        assert data["count"] == 2  # Total count of all traces
+        assert len(data["traces"]) == 1  # Only 1 trace in this page
 
         # Get second page
         response = client.get("/api/traces?limit=1&offset=1")
         data = response.json()
 
-        assert data["count"] == 1
-        assert len(data["traces"]) == 1
+        assert data["count"] == 2  # Total count still 2
+        assert len(data["traces"]) == 1  # Only 1 trace in this page
 
     def test_list_traces_with_filters(self, client: TestClient) -> None:
         """Test /api/traces with filter criteria."""
