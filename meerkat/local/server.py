@@ -1,18 +1,21 @@
 """
 Embedded FastAPI server for local UI.
 
-Provides REST API endpoints to query traces from local SQLite database.
+Provides REST API endpoints to query traces from local SQLite database and serves
+the React UI for visualization.
 """
 
 import os
 import threading
+import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 try:
     from fastapi import FastAPI, HTTPException, Query
     from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.staticfiles import StaticFiles
     import uvicorn
     FASTAPI_AVAILABLE = True
 except ImportError:
@@ -25,7 +28,8 @@ class LocalServer:
     """
     Embedded FastAPI server for local Meerkat UI.
 
-    Serves REST API endpoints to query traces from local SQLite database.
+    Serves REST API endpoints to query traces from local SQLite database and
+    serves the React UI for visualization.
     """
 
     def __init__(
@@ -59,6 +63,9 @@ class LocalServer:
             db_path = str(Path.home() / ".meerkat" / "meerkat.db")
         self.backend = LocalBackend(db_path=db_path, buffer_size=1)  # No buffering for reads
 
+        # UI dist path (needed by _create_app)
+        self.ui_dist_path = Path(__file__).parent / "ui" / "dist"
+
         # Create FastAPI app
         self.app = self._create_app()
         self._server_thread: Optional[threading.Thread] = None
@@ -81,11 +88,14 @@ class LocalServer:
             filters=filter_dict,
         )
 
+        # Get total count for pagination
+        total_count = self.backend.count_traces(filters=filter_dict)
+
         return {
             "traces": traces,
             "limit": limit,
             "offset": offset,
-            "count": len(traces),
+            "count": total_count,
         }
 
     def _handle_get_trace(self, trace_id: str) -> Dict[str, Any]:
@@ -105,9 +115,13 @@ class LocalServer:
         cursor.execute("SELECT COUNT(*) FROM spans")
         total_spans = cursor.fetchone()[0]
 
+        cursor.execute("SELECT COUNT(DISTINCT project_id) FROM traces")
+        total_projects = cursor.fetchone()[0]
+
         return {
             "total_traces": total_traces,
             "total_spans": total_spans,
+            "total_projects": total_projects,
             "database_path": str(self.backend.db_path),
         }
 
@@ -122,21 +136,20 @@ class LocalServer:
         # Enable CORS for development
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=["*"],  # Allow all origins in local mode
+            allow_origins=["http://localhost:5173", "http://localhost:3000", "*"],
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
         )
 
-        # Health check endpoint
-        @app.get("/health")
+        # API endpoints
+        @app.get("/api/health")
         async def health_check() -> Dict[str, str]:
             return self._handle_health()
 
-        # Get all traces
         @app.get("/api/traces")
         async def list_traces(
-            limit: int = Query(50, ge=1, le=1000),
+            limit: int = Query(100, ge=1, le=1000),
             offset: int = Query(0, ge=0),
             filters: Optional[str] = None,
         ) -> Dict[str, Any]:
@@ -145,7 +158,6 @@ class LocalServer:
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
 
-        # Get single trace by ID
         @app.get("/api/traces/{trace_id}")
         async def get_trace(trace_id: str) -> Dict[str, Any]:
             try:
@@ -155,7 +167,6 @@ class LocalServer:
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
 
-        # Get server stats
         @app.get("/api/stats")
         async def get_stats() -> Dict[str, Any]:
             try:
@@ -163,19 +174,64 @@ class LocalServer:
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
 
+        # Static file serving for React UI
+        if self.ui_dist_path.exists():
+            # Mount assets directory
+            app.mount(
+                "/assets",
+                StaticFiles(directory=str(self.ui_dist_path / "assets")),
+                name="assets",
+            )
+
+            # Serve index.html for root and all non-API routes (SPA routing)
+            @app.get("/")
+            async def serve_root():
+                """Serve index.html for root route."""
+                index_path = self.ui_dist_path / "index.html"
+                if not index_path.exists():
+                    raise HTTPException(status_code=404, detail="UI not built")
+                return FileResponse(str(index_path))
+
+            @app.get("/{full_path:path}")
+            async def serve_spa(full_path: str):
+                """Serve SPA - return index.html for all non-API routes."""
+                # API routes are handled above, this catches everything else
+                index_path = self.ui_dist_path / "index.html"
+                if not index_path.exists():
+                    raise HTTPException(status_code=404, detail="UI not built")
+                return FileResponse(str(index_path))
+
         return app
 
-    def start(self, blocking: bool = True) -> None:
+    def start(self, blocking: bool = True, open_browser: bool = True) -> None:
         """
         Start the server.
 
         Args:
             blocking: If True, blocks until server stops. If False, runs in background thread.
+            open_browser: If True, automatically opens browser (only in blocking mode).
         """
+        ui_available = self.ui_dist_path.exists()
+
+        print(f"🦊 Meerkat Local Server")
+        print(f"   API:  http://{self.host}:{self.port}/api")
+        if ui_available:
+            print(f"   UI:   http://{self.host}:{self.port}/")
+        else:
+            print(f"   UI:   Not available (run 'cd frontend && npm run build')")
+        print(f"   DB:   {self.backend.db_path}")
+        print(f"\nPress Ctrl+C to stop\n")
+
         if blocking:
-            print(f"🦊 Meerkat local server starting on http://{self.host}:{self.port}")
-            print(f"   Database: {self.backend.db_path}")
-            print(f"   Press Ctrl+C to stop")
+            # Open browser after short delay in blocking mode
+            if open_browser and ui_available:
+                def open_browser_delayed():
+                    import time
+                    time.sleep(1.5)
+                    webbrowser.open(f"http://{self.host}:{self.port}")
+
+                threading.Thread(target=open_browser_delayed, daemon=True).start()
+
             uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
         else:
             self._server_thread = threading.Thread(
@@ -184,7 +240,6 @@ class LocalServer:
                 name="meerkat-server"
             )
             self._server_thread.start()
-            print(f"🦊 Meerkat local server started on http://{self.host}:{self.port}")
 
     def _run_server(self) -> None:
         """Run server in background thread."""
@@ -207,6 +262,7 @@ def start_server(
     host: str = "127.0.0.1",
     port: int = 3333,
     blocking: bool = True,
+    open_browser: bool = True,
 ) -> LocalServer:
     """
     Start the local Meerkat server.
@@ -216,6 +272,7 @@ def start_server(
         host: Server host.
         port: Server port.
         blocking: If True, blocks until Ctrl+C. If False, runs in background.
+        open_browser: If True, automatically opens browser (only in blocking mode).
 
     Returns:
         LocalServer instance.
@@ -225,5 +282,5 @@ def start_server(
         >>> server = start_server()  # Starts on http://localhost:3333
     """
     server = LocalServer(db_path=db_path, host=host, port=port)
-    server.start(blocking=blocking)
+    server.start(blocking=blocking, open_browser=open_browser)
     return server

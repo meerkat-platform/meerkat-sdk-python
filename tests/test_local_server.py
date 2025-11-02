@@ -183,7 +183,7 @@ class TestLocalServer:
         routes = [route.path for route in server.app.routes]
 
         # Verify all endpoints exist
-        assert "/health" in routes
+        assert "/api/health" in routes
         assert "/api/traces" in routes
         assert "/api/traces/{trace_id}" in routes
         assert "/api/stats" in routes
@@ -302,8 +302,8 @@ class TestLocalServer:
         server.stop()
 
     def test_health_endpoint(self, client: TestClient) -> None:
-        """Test /health endpoint returns OK."""
-        response = client.get("/health")
+        """Test /api/health endpoint returns OK."""
+        response = client.get("/api/health")
 
         assert response.status_code == 200
         data = response.json()
@@ -322,9 +322,9 @@ class TestLocalServer:
         assert "offset" in data
         assert "count" in data
 
-        assert data["limit"] == 50  # Default limit
+        assert data["limit"] == 100  # Default limit
         assert data["offset"] == 0  # Default offset
-        assert data["count"] == 2  # Two traces in test data
+        assert data["count"] == 2  # Total count of traces
         assert len(data["traces"]) == 2
 
     def test_list_traces_with_pagination(self, client: TestClient) -> None:
@@ -336,15 +336,15 @@ class TestLocalServer:
 
         assert data["limit"] == 1
         assert data["offset"] == 0
-        assert data["count"] == 1
-        assert len(data["traces"]) == 1
+        assert data["count"] == 2  # Total count of all traces
+        assert len(data["traces"]) == 1  # Only 1 trace in this page
 
         # Get second page
         response = client.get("/api/traces?limit=1&offset=1")
         data = response.json()
 
-        assert data["count"] == 1
-        assert len(data["traces"]) == 1
+        assert data["count"] == 2  # Total count still 2
+        assert len(data["traces"]) == 1  # Only 1 trace in this page
 
     def test_list_traces_with_filters(self, client: TestClient) -> None:
         """Test /api/traces with filter criteria."""
@@ -751,3 +751,91 @@ class TestServerGenericErrorHandlers:
         response = client.get("/api/stats")
         assert response.status_code == 500
         assert "Database locked" in response.json()["detail"]
+
+
+class TestUIStaticFileServing:
+    """Test cases for UI static file serving when UI is not built."""
+
+    def test_root_endpoint_without_ui(self, temp_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test / endpoint returns 404 when UI directory exists but index.html is missing."""
+        from fastapi.testclient import TestClient
+        from pathlib import Path
+        import tempfile
+
+        server = LocalServer(db_path=temp_db)
+
+        # Create temporary directory for ui_dist_path (exists) but without index.html
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_ui_path = Path(tmpdir)
+            # Create assets directory to make it look like a UI directory
+            (fake_ui_path / "assets").mkdir()
+
+            monkeypatch.setattr(server, "ui_dist_path", fake_ui_path)
+
+            # Recreate app with mocked path
+            server.app = server._create_app()
+
+            client = TestClient(server.app)
+            response = client.get("/")
+
+            # Should get 404 since index.html doesn't exist
+            assert response.status_code == 404
+            assert "UI not built" in response.json()["detail"]
+
+    def test_spa_route_without_ui(self, temp_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test SPA routes return 404 when UI directory exists but index.html is missing."""
+        from fastapi.testclient import TestClient
+        from pathlib import Path
+        import tempfile
+
+        server = LocalServer(db_path=temp_db)
+
+        # Create temporary directory for ui_dist_path (exists) but without index.html
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_ui_path = Path(tmpdir)
+            # Create assets directory to make it look like a UI directory
+            (fake_ui_path / "assets").mkdir()
+
+            monkeypatch.setattr(server, "ui_dist_path", fake_ui_path)
+
+            # Recreate app with mocked path
+            server.app = server._create_app()
+
+            client = TestClient(server.app)
+
+            # Test various SPA routes
+            for route in ["/dashboard", "/traces", "/trace/123", "/settings"]:
+                response = client.get(route)
+                assert response.status_code == 404
+                assert "UI not built" in response.json()["detail"]
+
+    def test_server_start_without_ui(
+        self, temp_db: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Test server.start() prints correct message when UI is not available."""
+        from meerkat.local import server as server_module
+        from pathlib import Path
+
+        # Mock uvicorn to prevent actual server start
+        mock_run_called = []
+        def mock_run(*args, **kwargs):  # type: ignore
+            mock_run_called.append((args, kwargs))
+
+        mock_uvicorn = type("uvicorn", (), {"run": mock_run})()
+        monkeypatch.setattr(server_module, "uvicorn", mock_uvicorn)
+
+        server = LocalServer(db_path=temp_db)
+
+        # Mock ui_dist_path to non-existent directory
+        fake_ui_path = Path(temp_db).parent / "nonexistent_ui"
+        monkeypatch.setattr(server, "ui_dist_path", fake_ui_path)
+
+        # Start server (blocking mode)
+        server.start(blocking=True, open_browser=False)
+
+        # Capture output
+        captured = capsys.readouterr()
+
+        # Verify "Not available" message is printed
+        assert "Not available" in captured.out
+        assert "cd frontend && npm run build" in captured.out
