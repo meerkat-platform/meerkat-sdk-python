@@ -294,6 +294,7 @@ meerkat-sdk-python/
 │   ├── __init__.py          # Main API: init(), trace(), get_client()
 │   ├── client.py            # MeerkatClient (dual backend)
 │   ├── tracing.py           # @trace decorator, trace_context()
+│   ├── cli.py               # CLI commands (meerkat ui, list, etc.)
 │   ├── auto/                # Auto-instrumentation
 │   │   ├── langchain.py     # LangChain hooks
 │   │   ├── langgraph.py     # LangGraph hooks
@@ -301,10 +302,21 @@ meerkat-sdk-python/
 │   │   └── anthropic.py     # Anthropic interceptors
 │   ├── local/               # Local backend (SQLite)
 │   │   ├── backend.py       # LocalBackend implementation
-│   │   └── server.py        # Embedded FastAPI UI server
+│   │   ├── server.py        # Embedded FastAPI UI server
+│   │   └── ui/              # Built React UI (served by server.py)
+│   │       └── dist/        # Production build output
 │   ├── cloud/               # Cloud backend (HTTP API)
 │   │   └── backend.py       # CloudBackend implementation
 │   └── evaluators/          # Built-in evaluators
+├── frontend/                # React + TypeScript UI source
+│   ├── src/
+│   │   ├── pages/           # Dashboard, TraceList, TraceDetail
+│   │   ├── components/      # Reusable UI components
+│   │   ├── api/             # API client for FastAPI
+│   │   └── utils/           # Utilities and formatters
+│   ├── package.json
+│   ├── vite.config.ts       # Vite build config
+│   └── tailwind.config.js   # Tailwind CSS config
 ├── tests/                   # Pytest test suite
 ├── examples/                # Example projects
 └── docs/                    # Additional documentation
@@ -329,6 +341,114 @@ meerkat stats
 
 # Clean old data
 meerkat clean --days 30
+```
+
+---
+
+## 🌐 Local Web UI
+
+Meerkat includes a beautiful embedded web UI for visualizing traces locally. No external services required!
+
+### Installation
+
+To use the web UI, install with server dependencies:
+
+```bash
+pip install meerkat-ai[server]
+# or
+pip install meerkat-ai[all]  # Includes everything
+```
+
+This installs:
+- **FastAPI** - Fast, modern web framework
+- **Uvicorn** - ASGI server with auto-reload
+
+### Starting the UI
+
+```bash
+# Start on default port (3333)
+meerkat ui
+
+# Custom port
+meerkat ui --port 8000
+```
+
+The UI automatically opens in your browser at `http://localhost:3333`
+
+**Press CTRL+C to stop the server.**
+
+### UI Features
+
+**📊 Dashboard**
+- Real-time metrics: total traces, success rate, avg duration
+- Recent traces preview with quick navigation
+- Database statistics and local mode indicator
+
+**📋 Trace List**
+- Sortable table with status, name, duration, spans, timestamp
+- Advanced filters:
+  - Search by name (debounced)
+  - Filter by status (all/success/error)
+- Pagination with configurable page size (10/25/50/100)
+
+**🔍 Trace Detail**
+- Comprehensive trace overview with status and metadata
+- Interactive JSON viewers for input/output data
+- Timeline waterfall visualization showing span execution
+- Expandable span list with full details:
+  - Input/output data per span
+  - Token usage and costs
+  - Error messages with highlighting
+  - Metadata inspection
+
+**🎨 Design**
+- Dark/light mode support (follows system preference)
+- Responsive layout (works on mobile/tablet)
+- Color-coded span types:
+  - 🔵 LLM (blue)
+  - 🟢 Tool (green)
+  - 🟣 Agent (purple)
+  - 🟠 Chain (orange)
+  - 🔴 Error (red)
+
+### Architecture
+
+The UI is a single-page application (SPA) built with:
+- **React 19** + **TypeScript** - Modern, type-safe UI
+- **Vite** - Lightning-fast build tool
+- **Tailwind CSS** - Utility-first styling
+- **React Router** - Client-side navigation
+
+The server serves both:
+1. **REST API** (`/api/*`) - FastAPI endpoints for data
+2. **Static UI** (`/`) - Pre-built React bundle
+
+**Bundle size:** 95KB gzipped (fast initial load)
+
+### Development Mode
+
+For UI development with hot reload:
+
+```bash
+# Terminal 1: Start frontend dev server
+cd frontend
+npm install
+npm run dev  # Runs on http://localhost:5173
+
+# Terminal 2: Start backend API (optional)
+meerkat ui  # API available at http://localhost:3333/api
+```
+
+The frontend dev server proxies API requests to the backend automatically.
+
+### Building the UI
+
+The UI is pre-built and included in the package. To rebuild:
+
+```bash
+cd frontend
+npm install
+npm run build  # Outputs to meerkat/local/ui/dist/
 ```
 
 ---

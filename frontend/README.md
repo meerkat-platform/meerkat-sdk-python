@@ -1,73 +1,94 @@
-# React + TypeScript + Vite
+# Meerkat Local UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + TypeScript web interface for Meerkat's local mode.
 
-Currently, two official plugins are available:
+## 🚀 Quick Start
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+```bash
+# Install dependencies
+npm install
 
-## React Compiler
+# Start dev server (with hot reload)
+npm run dev
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+# Build for production
+npm run build
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+# Preview production build
+npm run preview
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## 📁 Project Structure
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
 ```
+frontend/
+├── src/
+│   ├── pages/              # Main pages
+│   │   ├── Dashboard.tsx   # Landing page with metrics
+│   │   ├── TraceList.tsx   # Trace table with filters
+│   │   └── TraceDetail.tsx # Detailed trace view
+│   ├── components/         # Reusable components
+│   │   ├── dashboard/      # Dashboard-specific components
+│   │   └── traces/         # Trace-related components
+│   ├── api/
+│   │   └── client.ts       # FastAPI client with TypeScript types
+│   ├── utils/
+│   │   ├── formatters.ts   # Date/duration/cost formatters
+│   │   └── cn.ts           # Tailwind class merger
+│   ├── App.tsx             # Router configuration
+│   ├── main.tsx            # Entry point
+│   └── index.css           # Global styles + Tailwind
+├── public/                 # Static assets
+├── package.json
+├── vite.config.ts          # Vite configuration
+├── tailwind.config.js      # Tailwind CSS config
+└── tsconfig.json           # TypeScript config
+```
+
+## 🛠️ Tech Stack
+
+- **React 19** - UI library
+- **TypeScript** - Type safety
+- **Vite** - Build tool
+- **Tailwind CSS v3** - Utility-first styling
+- **React Router v7** - Client-side routing
+- **Axios** - HTTP client
+- **Lucide React** - Icon library
+- **date-fns** - Date utilities
+
+## 🎨 Design System
+
+The UI follows the **shadcn/ui** design tokens with consistent theming and dark mode support.
+
+## 📡 API Integration
+
+The frontend connects to FastAPI backend at:
+- **Dev mode**: `http://localhost:3333/api`
+- **Production**: `/api` (same origin)
+
+See `src/api/client.ts` for all endpoints and TypeScript types.
+
+## 🏗️ Build Output
+
+Production build outputs to `../meerkat/local/ui/dist/` (served by FastAPI).
+
+## 🔧 Development
+
+### Running with Backend
+
+```bash
+# Terminal 1: Start frontend dev server
+npm run dev  # http://localhost:5173
+
+# Terminal 2: Start backend API
+cd ..
+meerkat ui  # http://localhost:3333/api
+```
+
+## 📦 Bundle Size
+
+Current production bundle: ~100 KB gzipped total
+
+---
+
+Built with ❤️ for Meerkat
