@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { api } from '@/api/client';
 import type { Trace } from '@/api/client';
@@ -7,21 +8,22 @@ import { TraceTimeline } from '@/components/traces/TraceTimeline';
 import { SpanList } from '@/components/traces/SpanList';
 import { JsonViewer } from '@/components/traces/JsonViewer';
 
-interface TraceDetailProps {
-  traceId: string;
-  onBack?: () => void;
-}
-
-export function TraceDetail({ traceId, onBack }: TraceDetailProps) {
+export function TraceDetail() {
+  const { traceId } = useParams<{ traceId: string }>();
+  const navigate = useNavigate();
   const [trace, setTrace] = useState<Trace | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    loadTrace();
+    if (traceId) {
+      loadTrace();
+    }
   }, [traceId]);
 
   async function loadTrace() {
+    if (!traceId) return;
+
     setLoading(true);
     setError(null);
 
@@ -37,12 +39,7 @@ export function TraceDetail({ traceId, onBack }: TraceDetailProps) {
   }
 
   const handleBack = () => {
-    if (onBack) {
-      onBack();
-    } else {
-      // TODO: Use router navigation when set up
-      window.history.back();
-    }
+    navigate('/traces');
   };
 
   const handleRefresh = () => {

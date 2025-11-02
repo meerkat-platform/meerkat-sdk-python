@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { RefreshCw, ArrowLeft } from 'lucide-react';
 import { api } from '@/api/client';
 import type { Trace } from '@/api/client';
@@ -7,6 +8,7 @@ import { TraceFilters } from '@/components/traces/TraceFilters';
 import { Pagination } from '@/components/traces/Pagination';
 
 export function TraceList() {
+  const navigate = useNavigate();
   const [traces, setTraces] = useState<Trace[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -75,9 +77,7 @@ export function TraceList() {
   }
 
   const handleTraceClick = (traceId: string) => {
-    // TODO: Navigate to trace detail when router is set up
-    console.log('Navigate to trace:', traceId);
-    alert(`Trace detail page coming soon!\nTrace ID: ${traceId}`);
+    navigate(`/traces/${traceId}`);
   };
 
   const handleRefresh = () => {
@@ -85,8 +85,7 @@ export function TraceList() {
   };
 
   const handleBackToDashboard = () => {
-    // TODO: Use router navigation when set up
-    window.location.href = '/';
+    navigate('/');
   };
 
   const handlePageChange = (page: number) => {

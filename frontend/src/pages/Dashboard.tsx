@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Activity, CheckCircle, Clock, Database } from 'lucide-react';
 import { api } from '@/api/client';
 import type { Trace, StatsResponse } from '@/api/client';
@@ -8,6 +9,7 @@ import { TracesPreview } from '@/components/dashboard/TracesPreview';
 import { formatNumber } from '@/utils/formatters';
 
 export function Dashboard() {
+  const navigate = useNavigate();
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [recentTraces, setRecentTraces] = useState<Trace[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,9 +42,7 @@ export function Dashboard() {
   }
 
   const handleTraceClick = (traceId: string) => {
-    // TODO: Navigate to trace detail page when router is set up
-    console.log('Navigate to trace:', traceId);
-    alert(`Trace detail page coming soon!\nTrace ID: ${traceId}`);
+    navigate(`/traces/${traceId}`);
   };
 
   if (loading) {
@@ -135,7 +135,7 @@ export function Dashboard() {
             <p className="text-sm text-muted-foreground">Last 10 executions</p>
           </div>
           <button
-            onClick={() => alert('View all traces page coming soon!')}
+            onClick={() => navigate('/traces')}
             className="text-sm font-medium text-primary hover:underline"
           >
             View All →
