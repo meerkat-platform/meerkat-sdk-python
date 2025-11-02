@@ -73,28 +73,31 @@ def cmd_ui() -> None:
     try:
         from meerkat.local.server import start_server
 
-        # Parse port argument if provided
+        # Parse optional arguments
+        host = "127.0.0.1"
         port = 3333
-        for i, arg in enumerate(sys.argv):
-            if arg == "--port" and i + 1 < len(sys.argv):
-                try:
-                    port = int(sys.argv[i + 1])
-                except ValueError:
-                    print(f"Invalid port value: {sys.argv[i + 1]}")
-                    sys.exit(1)
+        db_path = None
 
-        # Start server (this blocks until CTRL+C)
-        start_server(port=port)
+        for i, arg in enumerate(sys.argv[2:], start=2):
+            if arg.startswith("--host="):
+                host = arg.split("=", 1)[1]
+            elif arg.startswith("--port="):
+                port = int(arg.split("=", 1)[1])
+            elif arg.startswith("--db="):
+                db_path = arg.split("=", 1)[1]
 
-    except ImportError as e:
-        print("❌ Error: FastAPI/uvicorn not installed.")
-        print("\nTo use the UI, install server dependencies:")
+        # Start server (blocking)
+        start_server(db_path=db_path, host=host, port=port, blocking=True)
+
+    except ImportError:
+        print("❌ FastAPI server not available.")
+        print("\nTo use the local UI, install with server support:")
         print("  pip install 'meerkat-ai[server]'")
-        print("\nOr install all dependencies:")
-        print("  pip install 'meerkat-ai[all]'")
+        print("\nOr install dependencies manually:")
+        print("  pip install fastapi uvicorn")
         sys.exit(1)
     except KeyboardInterrupt:
-        print("\n\n👋 Meerkat server stopped")
+        print("\n\n✓ Server stopped")
     except Exception as e:
         print(f"❌ Error starting server: {e}")
         sys.exit(1)

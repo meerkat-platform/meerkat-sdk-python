@@ -68,9 +68,10 @@ local = [
     "alembic>=1.12.0",
 ]
 
-# Server alias (same as local)
+# Embedded server only (without full local dependencies)
 server = [
-    "meerkat-ai[local]",
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.24.0",
 ]
 
 # CLI with rich output
