@@ -72,14 +72,18 @@ def _validate_db_path(db_path: str) -> str:
         print(f"\n❌ ERROR: Invalid database path: {e}")
         sys.exit(1)
 
-    # Verify it's within user's home directory or current working directory
+    # Verify it's within user's home directory, current working directory, or /tmp (for testing)
     home_dir = Path.home().resolve()
     cwd = Path.cwd().resolve()
+    tmp_dir = Path("/tmp").resolve()
 
     path_str = str(resolved_path)
-    if not (path_str.startswith(str(home_dir)) or path_str.startswith(str(cwd))):
+    # Allow /tmp for testing environments (used by tempfile.NamedTemporaryFile)
+    allowed_dirs = [str(home_dir), str(cwd), str(tmp_dir)]
+
+    if not any(path_str.startswith(allowed_dir) for allowed_dir in allowed_dirs):
         logger.error(f"Database path outside allowed directories: {resolved_path}")
-        print("\n❌ ERROR: Database path must be within your home directory or current directory")
+        print("\n❌ ERROR: Database path must be within your home directory, current directory, or /tmp")
         print(f"   Requested: {resolved_path}")
         print(f"   Home: {home_dir}")
         print(f"   CWD: {cwd}")

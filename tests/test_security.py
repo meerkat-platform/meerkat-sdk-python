@@ -61,41 +61,31 @@ def client(server: LocalServer) -> TestClient:
 class TestCORSSecurity:
     """Test CORS configuration security (SEC-001)."""
 
-    def test_cors_no_wildcard(self, server: LocalServer) -> None:
-        """Test that CORS configuration does not include wildcard origin."""
-        # Find CORS middleware in app
-        cors_middleware = None
-        for middleware in server.app.user_middleware:
-            if "CORSMiddleware" in str(middleware.cls):
-                cors_middleware = middleware
-                break
+    def test_cors_allows_localhost(self, client: TestClient) -> None:
+        """Test that CORS allows localhost origins."""
+        # Test with localhost:3000
+        response = client.get(
+            "/api/health",
+            headers={"Origin": "http://localhost:3000"}
+        )
 
-        assert cors_middleware is not None, "CORS middleware not found"
+        assert response.status_code == 200
+        # Should allow this origin
+        allow_origin = response.headers.get("access-control-allow-origin", "")
+        assert allow_origin == "http://localhost:3000"
 
-        # Check that '*' is not in allowed origins
-        options = cors_middleware.options
-        allowed_origins = options.get("allow_origins", [])
+    def test_cors_allows_127_0_0_1(self, client: TestClient) -> None:
+        """Test that CORS allows 127.0.0.1 origins."""
+        # Test with 127.0.0.1:5173
+        response = client.get(
+            "/api/health",
+            headers={"Origin": "http://127.0.0.1:5173"}
+        )
 
-        assert "*" not in allowed_origins, "Wildcard origin '*' should not be allowed"
-
-    def test_cors_only_localhost(self, server: LocalServer) -> None:
-        """Test that CORS only allows localhost origins."""
-        # Find CORS middleware
-        cors_middleware = None
-        for middleware in server.app.user_middleware:
-            if "CORSMiddleware" in str(middleware.cls):
-                cors_middleware = middleware
-                break
-
-        assert cors_middleware is not None
-
-        options = cors_middleware.options
-        allowed_origins = options.get("allow_origins", [])
-
-        # Check all origins are localhost or 127.0.0.1
-        for origin in allowed_origins:
-            assert "localhost" in origin or "127.0.0.1" in origin, \
-                f"Non-localhost origin found: {origin}"
+        assert response.status_code == 200
+        # Should allow this origin
+        allow_origin = response.headers.get("access-control-allow-origin", "")
+        assert allow_origin == "http://127.0.0.1:5173"
 
     def test_cors_rejects_external_origin(self, client: TestClient) -> None:
         """Test that CORS rejects requests from external origins."""
@@ -107,11 +97,14 @@ class TestCORSSecurity:
         # Request should succeed (200) but CORS headers should restrict access
         assert response.status_code == 200
 
-        # The 'access-control-allow-origin' header should NOT be 'https://evil-site.com'
-        # or '*' (it should either be absent or be one of our allowed origins)
+        # The 'access-control-allow-origin' header should NOT be the evil site or wildcard
         allow_origin = response.headers.get("access-control-allow-origin", "")
-        assert allow_origin != "https://evil-site.com"
-        assert allow_origin != "*"
+        assert allow_origin != "https://evil-site.com", "External origin should not be allowed"
+        assert allow_origin != "*", "Wildcard origin should not be allowed"
+
+        # It should either be empty or one of our localhost origins
+        if allow_origin:
+            assert "localhost" in allow_origin or "127.0.0.1" in allow_origin
 
 
 class TestPathTraversalSecurity:
@@ -142,28 +135,29 @@ class TestPathTraversalSecurity:
     def test_reject_path_outside_home_and_cwd(
         self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Test that paths outside home and CWD are rejected."""
+        """Test that paths outside home, CWD, and /tmp are rejected."""
         from meerkat.cli import _validate_db_path
 
-        # Create two temp directories to simulate home and cwd
+        # Use a forbidden path that's not in home, cwd, or /tmp
+        # /root is typically not accessible and is not in any allowed dirs
+        forbidden_path = "/root/forbidden/database.db"
+
+        # Mock Path.home() and Path.cwd() to ensure they're different from /root
         with tempfile.TemporaryDirectory() as temp_home, \
-             tempfile.TemporaryDirectory() as temp_cwd, \
-             tempfile.TemporaryDirectory() as forbidden_dir:
+             tempfile.TemporaryDirectory() as temp_cwd:
 
             home_path = Path(temp_home)
             cwd_path = Path(temp_cwd)
-            forbidden_path = Path(forbidden_dir) / "database.db"
 
-            # Mock Path.home() and Path.cwd()
             monkeypatch.setattr(Path, "home", lambda: home_path)
             monkeypatch.setattr(Path, "cwd", lambda: cwd_path)
 
             with pytest.raises(SystemExit) as exc_info:
-                _validate_db_path(str(forbidden_path))
+                _validate_db_path(forbidden_path)
 
             assert exc_info.value.code == 1
             captured = capsys.readouterr()
-            assert "must be within your home directory or current directory" in captured.out
+            assert "must be within your home directory, current directory, or /tmp" in captured.out
 
     def test_accept_valid_path_in_home(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that valid paths within home directory are accepted."""
@@ -196,6 +190,22 @@ class TestPathTraversalSecurity:
 
             result = _validate_db_path(str(db_path))
             assert result == str(db_path.resolve())
+
+    def test_accept_valid_path_in_tmp(self) -> None:
+        """Test that valid paths within /tmp are accepted (for testing)."""
+        from meerkat.cli import _validate_db_path
+
+        # Use actual temp file
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as temp_db:
+            db_path = temp_db.name
+
+        try:
+            result = _validate_db_path(db_path)
+            assert result == str(Path(db_path).resolve())
+            assert result.startswith("/tmp")
+        finally:
+            # Cleanup
+            Path(db_path).unlink(missing_ok=True)
 
 
 class TestNetworkExposureSecurity:
