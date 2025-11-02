@@ -625,6 +625,105 @@ class LocalBackend:
             for row in rows
         ]
 
+    def count_traces(
+        self,
+        filters: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """
+        Count traces with optional filters.
+
+        Args:
+            filters: Filter criteria (same as list_traces).
+
+        Returns:
+            Number of traces matching the filters.
+        """
+        # Flush buffer to ensure we count the latest data
+        with self._buffer_lock:
+            if self._buffer:
+                self._flush_buffer()
+
+        cursor = self.conn.cursor()
+        filters = filters or {}
+
+        # Build query - same filter logic as list_traces but with COUNT
+        query = "SELECT COUNT(*) FROM traces WHERE project_id = ?"
+        params: List[Any] = [self.project_id]
+
+        # Filter by name
+        if "name" in filters:
+            name_filter = filters["name"]
+            if isinstance(name_filter, str):
+                query += " AND name = ?"
+                params.append(name_filter)
+            elif isinstance(name_filter, dict) and "contains" in name_filter:
+                query += " AND name LIKE ?"
+                params.append(f"%{name_filter['contains']}%")
+
+        # Filter by error presence
+        if "has_error" in filters:
+            if filters["has_error"]:
+                query += " AND error IS NOT NULL"
+            else:
+                query += " AND error IS NULL"
+
+        # Filter by error_exists (alternative name for has_error)
+        if "error_exists" in filters:
+            if filters["error_exists"]:
+                query += " AND error IS NOT NULL"
+            else:
+                query += " AND error IS NULL"
+
+        # Filter by error = null (for success)
+        if "error" in filters and filters["error"] is None:
+            query += " AND error IS NULL"
+
+        # Filter by tags (has all tags)
+        if "tags" in filters:
+            tags_filter = filters["tags"]
+            if isinstance(tags_filter, list):
+                for tag in tags_filter:
+                    query += " AND json_extract(tags, '$') LIKE ?"
+                    params.append(f'%"{tag}"%')
+
+        # Filter by created_at range
+        if "created_at" in filters:
+            created_at_filter = filters["created_at"]
+            if isinstance(created_at_filter, dict):
+                if "gte" in created_at_filter:
+                    query += " AND created_at >= ?"
+                    params.append(created_at_filter["gte"])
+                if "lte" in created_at_filter:
+                    query += " AND created_at <= ?"
+                    params.append(created_at_filter["lte"])
+                if "gt" in created_at_filter:
+                    query += " AND created_at > ?"
+                    params.append(created_at_filter["gt"])
+                if "lt" in created_at_filter:
+                    query += " AND created_at < ?"
+                    params.append(created_at_filter["lt"])
+
+        # Filter by duration_ms range
+        if "duration_ms" in filters:
+            duration_filter = filters["duration_ms"]
+            if isinstance(duration_filter, dict):
+                if "gte" in duration_filter:
+                    query += " AND duration_ms >= ?"
+                    params.append(duration_filter["gte"])
+                if "lte" in duration_filter:
+                    query += " AND duration_ms <= ?"
+                    params.append(duration_filter["lte"])
+                if "gt" in duration_filter:
+                    query += " AND duration_ms > ?"
+                    params.append(duration_filter["gt"])
+                if "lt" in duration_filter:
+                    query += " AND duration_ms < ?"
+                    params.append(duration_filter["lt"])
+
+        cursor.execute(query, params)
+        count = cursor.fetchone()[0]
+        return count
+
     def flush(self) -> None:
         """Flush pending changes to disk."""
         with self._buffer_lock:

@@ -68,6 +68,11 @@ local = [
     "alembic>=1.12.0",
 ]
 
+# Server alias (same as local)
+server = [
+    "meerkat-ai[local]",
+]
+
 # CLI with rich output
 cli = [
     "rich>=13.0.0",

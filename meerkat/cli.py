@@ -70,12 +70,34 @@ For more information, visit: https://docs.meerkat.dev
 
 def cmd_ui() -> None:
     """Open web UI."""
-    print("🦊 Meerkat - Opening web UI...")
-    print("\nℹ️  UI server not yet implemented.")
-    print("Coming soon: Embedded FastAPI server with React UI")
-    print("\nIn the meantime, you can:")
-    print("  - View traces programmatically with meerkat.get_client().list_traces()")
-    print("  - Query the SQLite database at ~/.meerkat/meerkat.db")
+    try:
+        from meerkat.local.server import start_server
+
+        # Parse port argument if provided
+        port = 3333
+        for i, arg in enumerate(sys.argv):
+            if arg == "--port" and i + 1 < len(sys.argv):
+                try:
+                    port = int(sys.argv[i + 1])
+                except ValueError:
+                    print(f"Invalid port value: {sys.argv[i + 1]}")
+                    sys.exit(1)
+
+        # Start server (this blocks until CTRL+C)
+        start_server(port=port)
+
+    except ImportError as e:
+        print("❌ Error: FastAPI/uvicorn not installed.")
+        print("\nTo use the UI, install server dependencies:")
+        print("  pip install 'meerkat-ai[server]'")
+        print("\nOr install all dependencies:")
+        print("  pip install 'meerkat-ai[all]'")
+        sys.exit(1)
+    except KeyboardInterrupt:
+        print("\n\n👋 Meerkat server stopped")
+    except Exception as e:
+        print(f"❌ Error starting server: {e}")
+        sys.exit(1)
 
 
 def cmd_list() -> None:
