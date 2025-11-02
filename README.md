@@ -221,6 +221,124 @@ async with client as c:
 
 ---
 
+## 🎯 Evaluators
+
+Meerkat provides built-in evaluators to assess the quality of agent outputs against expected criteria. Evaluators help you systematically test and validate your AI agents.
+
+### Available Evaluators
+
+| Evaluator | Purpose | Example Use Case |
+|-----------|---------|------------------|
+| **ExactMatchEvaluator** | Output exactly matches expected value | Validate JSON responses, structured data |
+| **ContainsEvaluator** | Output contains substring or value | Check for keywords, required phrases |
+| **RegexEvaluator** | Output matches regex pattern | Validate formats (email, phone, date) |
+| **LatencyEvaluator** | Execution time under threshold | Ensure SLA compliance, performance monitoring |
+| **CostEvaluator** | Cost under budget | Control LLM API costs |
+
+### Basic Usage
+
+```python
+from meerkat.evaluators import LatencyEvaluator, CostEvaluator, ExactMatchEvaluator
+
+# Latency evaluation
+latency_eval = LatencyEvaluator(max_latency=500)  # 500ms threshold
+result = latency_eval.evaluate(
+    test_case={},
+    output={"duration_ms": 350, "result": "success"}
+)
+print(result.passed)  # True
+print(result.score)   # 1.0
+
+# Cost evaluation
+cost_eval = CostEvaluator(max_cost=0.10)  # $0.10 budget
+result = cost_eval.evaluate(
+    test_case={},
+    output={"cost": 0.05, "tokens": 1000}
+)
+print(result.passed)  # True
+
+# Exact match evaluation
+exact_eval = ExactMatchEvaluator(field="answer")
+result = exact_eval.evaluate(
+    test_case={"expected": "Paris"},
+    output={"answer": "Paris", "confidence": 0.95}
+)
+print(result.passed)  # True
+```
+
+### Custom Evaluators
+
+Create custom evaluators by extending the `Evaluator` base class:
+
+```python
+from meerkat.evaluators import Evaluator, EvaluationResult
+
+class CustomEvaluator(Evaluator):
+    def __init__(self, threshold: float):
+        self.threshold = threshold
+
+    def evaluate(self, test_case, output):
+        # Your custom evaluation logic
+        value = output.get("confidence", 0)
+        passed = value >= self.threshold
+
+        return EvaluationResult(
+            score=1.0 if passed else 0.0,
+            passed=passed,
+            reason=f"Confidence {value} vs threshold {self.threshold}",
+            metadata={"value": value, "threshold": self.threshold}
+        )
+
+# Use it
+evaluator = CustomEvaluator(threshold=0.8)
+result = evaluator.evaluate(
+    test_case={},
+    output={"confidence": 0.95}
+)
+```
+
+### Advanced Examples
+
+**Regex for email validation:**
+```python
+from meerkat.evaluators import RegexEvaluator
+
+email_eval = RegexEvaluator(
+    pattern=r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+)
+result = email_eval.evaluate(
+    test_case={},
+    output="user@example.com"
+)
+```
+
+**Contains with case-insensitive matching:**
+```python
+from meerkat.evaluators import ContainsEvaluator
+
+contains_eval = ContainsEvaluator(
+    expected="error",
+    case_sensitive=False
+)
+result = contains_eval.evaluate(
+    test_case={},
+    output="CONNECTION ERROR occurred"
+)
+```
+
+**Gradual scoring for latency:**
+```python
+# Scores degrade gradually from 1.0 to 0.0
+# as latency goes from max_latency to 2x max_latency
+latency_eval = LatencyEvaluator(max_latency=100)
+
+result1 = latency_eval.evaluate({}, {"duration_ms": 100})  # score: 1.0
+result2 = latency_eval.evaluate({}, {"duration_ms": 150})  # score: ~0.5
+result3 = latency_eval.evaluate({}, {"duration_ms": 200})  # score: 0.0
+```
+
+---
+
 ## 🏗️ Architecture
 
 ### Hybrid Local + Cloud
