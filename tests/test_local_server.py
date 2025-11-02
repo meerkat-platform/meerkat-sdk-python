@@ -690,3 +690,64 @@ class TestServerImportError:
         finally:
             # Restore original value
             monkeypatch.setattr(server_module, "FASTAPI_AVAILABLE", original_available)
+
+
+class TestServerGenericErrorHandlers:
+    """Test generic exception handlers in endpoints."""
+
+    def test_list_traces_generic_error(
+        self, temp_db: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test /api/traces handles generic exceptions (lines 145-146)."""
+        from fastapi.testclient import TestClient
+
+        server = LocalServer(db_path=temp_db)
+        client = TestClient(server.app)
+
+        # Mock backend.list_traces to raise exception
+        def mock_list_traces(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("Database connection lost")
+
+        monkeypatch.setattr(server.backend, "list_traces", mock_list_traces)
+
+        response = client.get("/api/traces")
+        assert response.status_code == 500
+        assert "Database connection lost" in response.json()["detail"]
+
+    def test_get_trace_generic_error(
+        self, temp_db: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test /api/traces/{id} handles generic exceptions (lines 155-156)."""
+        from fastapi.testclient import TestClient
+
+        server = LocalServer(db_path=temp_db)
+        client = TestClient(server.app)
+
+        # Mock backend.get_trace to raise exception
+        def mock_get_trace(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("Disk I/O error")
+
+        monkeypatch.setattr(server.backend, "get_trace", mock_get_trace)
+
+        response = client.get("/api/traces/some-id")
+        assert response.status_code == 500
+        assert "Disk I/O error" in response.json()["detail"]
+
+    def test_stats_generic_error(
+        self, temp_db: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test /api/stats handles generic exceptions (lines 163-164)."""
+        from fastapi.testclient import TestClient
+
+        server = LocalServer(db_path=temp_db)
+        client = TestClient(server.app)
+
+        # Mock _handle_stats to raise exception
+        def mock_handle_stats() -> None:
+            raise RuntimeError("Database locked")
+
+        monkeypatch.setattr(server, "_handle_stats", mock_handle_stats)
+
+        response = client.get("/api/stats")
+        assert response.status_code == 500
+        assert "Database locked" in response.json()["detail"]
