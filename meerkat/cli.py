@@ -249,10 +249,63 @@ def cmd_clean() -> None:
                 sys.exit(1)
 
     print(f"\n🦊 Cleaning traces older than {days} days...")
-    print("\nℹ️  Clean command not yet fully implemented.")
-    print(
-        f"Manual cleanup: Delete rows from ~/.meerkat/meerkat.db where created_at < now() - {days} days"
-    )
+
+    # Get database path
+    db_path = Path.home() / ".meerkat" / "meerkat.db"
+
+    if not db_path.exists():
+        print("\n✅ No database found. Nothing to clean.")
+        return
+
+    # Connect and delete old traces
+    import sqlite3
+
+    conn = sqlite3.connect(str(db_path))
+    cursor = conn.cursor()
+
+    try:
+        # Get count before deletion
+        cursor.execute(
+            "SELECT COUNT(*) FROM traces WHERE created_at < datetime('now', ? || ' days')",
+            (f"-{days}",),
+        )
+        traces_to_delete = cursor.fetchone()[0]
+
+        cursor.execute(
+            "SELECT COUNT(*) FROM spans WHERE trace_id IN "
+            "(SELECT id FROM traces WHERE created_at < datetime('now', ? || ' days'))",
+            (f"-{days}",),
+        )
+        spans_to_delete = cursor.fetchone()[0]
+
+        if traces_to_delete == 0:
+            print(f"\n✅ No traces older than {days} days found.")
+            return
+
+        # Delete spans first (foreign key constraint)
+        cursor.execute(
+            "DELETE FROM spans WHERE trace_id IN "
+            "(SELECT id FROM traces WHERE created_at < datetime('now', ? || ' days'))",
+            (f"-{days}",),
+        )
+
+        # Delete traces
+        cursor.execute(
+            "DELETE FROM traces WHERE created_at < datetime('now', ? || ' days')",
+            (f"-{days}",),
+        )
+
+        conn.commit()
+
+        print(f"\n✅ Deleted {traces_to_delete} traces and {spans_to_delete} spans")
+        print(f"   Database: {db_path}")
+
+    except Exception as e:
+        conn.rollback()
+        print(f"\n❌ Error cleaning database: {e}")
+        sys.exit(1)
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":
