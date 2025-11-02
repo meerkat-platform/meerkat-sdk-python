@@ -661,10 +661,10 @@ class TestServerCoverageEdgeCases:
 
         monkeypatch.setattr(server, "_handle_stats", mock_handle_stats)
 
-        # Request should return 500 error
+        # Request should return 500 error with generic message (security fix)
         response = client.get("/api/stats")
         assert response.status_code == 500
-        assert "Database connection failed" in response.json()["detail"]
+        assert response.json()["detail"] == "Internal server error"
 
 
 class TestServerImportError:
@@ -712,7 +712,8 @@ class TestServerGenericErrorHandlers:
 
         response = client.get("/api/traces")
         assert response.status_code == 500
-        assert "Database connection lost" in response.json()["detail"]
+        # Security fix: Generic error message instead of detailed exception
+        assert response.json()["detail"] == "Internal server error"
 
     def test_get_trace_generic_error(
         self, temp_db: str, monkeypatch: pytest.MonkeyPatch
@@ -731,7 +732,8 @@ class TestServerGenericErrorHandlers:
 
         response = client.get("/api/traces/some-id")
         assert response.status_code == 500
-        assert "Disk I/O error" in response.json()["detail"]
+        # Security fix: Generic error message instead of detailed exception
+        assert response.json()["detail"] == "Internal server error"
 
     def test_stats_generic_error(
         self, temp_db: str, monkeypatch: pytest.MonkeyPatch
@@ -750,7 +752,8 @@ class TestServerGenericErrorHandlers:
 
         response = client.get("/api/stats")
         assert response.status_code == 500
-        assert "Database locked" in response.json()["detail"]
+        # Security fix: Generic error message instead of detailed exception
+        assert response.json()["detail"] == "Internal server error"
 
 
 class TestUIStaticFileServing:
