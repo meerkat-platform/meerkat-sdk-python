@@ -9,8 +9,12 @@ Commands:
 - meerkat clean    - Clean old data
 """
 
+import logging
 import sys
 from pathlib import Path
+
+# Configure logging
+logger = logging.getLogger(__name__)
 
 
 def main() -> None:
@@ -37,6 +41,55 @@ def main() -> None:
         print(f"Unknown command: {command}")
         show_help()
         sys.exit(1)
+
+
+def _validate_db_path(db_path: str) -> str:
+    """
+    Validate database path to prevent path traversal attacks.
+
+    Args:
+        db_path: User-provided database path.
+
+    Returns:
+        Validated absolute path string.
+
+    Raises:
+        SystemExit: If path contains path traversal sequences or is outside allowed directories.
+    """
+    # Check for path traversal sequences
+    if ".." in db_path:
+        logger.error(f"Path traversal attempt detected: {db_path}")
+        print("\n❌ ERROR: Path traversal detected in database path")
+        print(f"   Invalid path: {db_path}")
+        print("\nDatabase path cannot contain '..' sequences for security reasons.")
+        sys.exit(1)
+
+    # Resolve to absolute path
+    try:
+        resolved_path = Path(db_path).resolve()
+    except Exception as e:
+        logger.error(f"Invalid database path: {db_path}", exc_info=True)
+        print(f"\n❌ ERROR: Invalid database path: {e}")
+        sys.exit(1)
+
+    # Verify it's within user's home directory, current working directory, or /tmp (for testing)
+    home_dir = Path.home().resolve()
+    cwd = Path.cwd().resolve()
+    tmp_dir = Path("/tmp").resolve()
+
+    path_str = str(resolved_path)
+    # Allow /tmp for testing environments (used by tempfile.NamedTemporaryFile)
+    allowed_dirs = [str(home_dir), str(cwd), str(tmp_dir)]
+
+    if not any(path_str.startswith(allowed_dir) for allowed_dir in allowed_dirs):
+        logger.error(f"Database path outside allowed directories: {resolved_path}")
+        print("\n❌ ERROR: Database path must be within your home directory, current directory, or /tmp")
+        print(f"   Requested: {resolved_path}")
+        print(f"   Home: {home_dir}")
+        print(f"   CWD: {cwd}")
+        sys.exit(1)
+
+    return str(resolved_path)
 
 
 def show_help() -> None:
@@ -77,6 +130,7 @@ def cmd_ui() -> None:
         host = "127.0.0.1"
         port = 3333
         db_path = None
+        expose_to_network = False
 
         for i, arg in enumerate(sys.argv[2:], start=2):
             if arg.startswith("--host="):
@@ -85,11 +139,43 @@ def cmd_ui() -> None:
                 port = int(arg.split("=", 1)[1])
             elif arg.startswith("--db="):
                 db_path = arg.split("=", 1)[1]
+            elif arg == "--expose-to-network":
+                expose_to_network = True
+
+        # Security: Validate database path to prevent path traversal
+        if db_path:
+            db_path = _validate_db_path(db_path)
+
+        # Security: Validate host to prevent unintended network exposure
+        if host not in ["127.0.0.1", "localhost"]:
+            if not expose_to_network:
+                logger.warning(f"Rejected attempt to bind to non-localhost address without --expose-to-network: {host}")
+                print("\n❌ ERROR: Cannot bind to non-localhost address without explicit flag")
+                print(f"   Requested host: {host}")
+                print("\nFor security reasons, the server only binds to localhost by default.")
+                print("To expose the server to your network, use:")
+                print(f"  meerkat ui --host={host} --expose-to-network")
+                print("\n⚠️  WARNING: This will allow anyone on your network to access your traces!")
+                sys.exit(1)
+
+            # Show security warning
+            logger.warning(f"Server exposed to network: {host}:{port}")
+            print("\n" + "=" * 70)
+            print("⚠️  SECURITY WARNING: Server Exposed to Network")
+            print("=" * 70)
+            print(f"Server will be accessible from: {host}:{port}")
+            print("Anyone on your network will be able to:")
+            print("  • View all your traces and sensitive data")
+            print("  • Query your local database")
+            print("  • Access the web UI")
+            print("\nOnly use this in trusted networks!")
+            print("=" * 70 + "\n")
 
         # Start server (blocking)
         start_server(db_path=db_path, host=host, port=port, blocking=True)
 
     except ImportError:
+        logger.error("FastAPI/uvicorn not available")
         print("❌ FastAPI server not available.")
         print("\nTo use the local UI, install with server support:")
         print("  pip install 'meerkat-ai[server]'")
@@ -97,8 +183,10 @@ def cmd_ui() -> None:
         print("  pip install fastapi uvicorn")
         sys.exit(1)
     except KeyboardInterrupt:
+        logger.info("Server stopped by user (Ctrl+C)")
         print("\n\n✓ Server stopped")
     except Exception as e:
+        logger.error(f"Error starting server: {e}", exc_info=True)
         print(f"❌ Error starting server: {e}")
         sys.exit(1)
 
@@ -137,6 +225,7 @@ def cmd_list() -> None:
         backend.close()
 
     except Exception as e:
+        logger.error(f"Error listing traces: {e}", exc_info=True)
         print(f"Error listing traces: {e}")
         sys.exit(1)
 
@@ -185,9 +274,11 @@ def cmd_show() -> None:
         backend.close()
 
     except ValueError as e:
+        logger.warning(f"Trace not found: {trace_id}")
         print(f"Error: {e}")
         sys.exit(1)
     except Exception as e:
+        logger.error(f"Error showing trace {trace_id}: {e}", exc_info=True)
         print(f"Error showing trace: {e}")
         sys.exit(1)
 
@@ -231,6 +322,7 @@ def cmd_stats() -> None:
         backend.close()
 
     except Exception as e:
+        logger.error(f"Error getting stats: {e}", exc_info=True)
         print(f"Error getting stats: {e}")
         sys.exit(1)
 
@@ -302,6 +394,7 @@ def cmd_clean() -> None:
 
     except Exception as e:
         conn.rollback()
+        logger.error(f"Error cleaning database: {e}", exc_info=True)
         print(f"\n❌ Error cleaning database: {e}")
         sys.exit(1)
     finally:

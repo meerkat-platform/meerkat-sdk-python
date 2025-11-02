@@ -522,7 +522,8 @@ class TestCLIUI:
         mock_start_server = MagicMock(side_effect=KeyboardInterrupt())
 
         with patch("meerkat.local.server.start_server", mock_start_server):
-            sys.argv = ["meerkat", "ui", "--host=0.0.0.0", "--port=8080", "--db=/tmp/test.db"]
+            # Include --expose-to-network flag for non-localhost host (security requirement)
+            sys.argv = ["meerkat", "ui", "--host=0.0.0.0", "--port=8080", "--db=/tmp/test.db", "--expose-to-network"]
             main()
 
             # Verify start_server was called with correct arguments

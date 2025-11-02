@@ -5,11 +5,15 @@ Provides REST API endpoints to query traces from local SQLite database and serve
 the React UI for visualization.
 """
 
+import logging
 import os
 import threading
 import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+# Configure logging
+logger = logging.getLogger(__name__)
 
 try:
     from fastapi import FastAPI, HTTPException, Query
@@ -133,10 +137,15 @@ class LocalServer:
             version="0.1.0",
         )
 
-        # Enable CORS for development
+        # Enable CORS for development (localhost only for security)
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=["http://localhost:5173", "http://localhost:3000", "*"],
+            allow_origins=[
+                "http://localhost:5173",
+                "http://localhost:3000",
+                "http://127.0.0.1:5173",
+                "http://127.0.0.1:3000",
+            ],
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
@@ -156,23 +165,27 @@ class LocalServer:
             try:
                 return self._handle_list_traces(limit, offset, filters)
             except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
+                logger.error(f"Error listing traces: {e}", exc_info=True)
+                raise HTTPException(status_code=500, detail="Internal server error")
 
         @app.get("/api/traces/{trace_id}")
         async def get_trace(trace_id: str) -> Dict[str, Any]:
             try:
                 return self._handle_get_trace(trace_id)
             except ValueError as e:
-                raise HTTPException(status_code=404, detail=str(e))
+                logger.warning(f"Trace not found: {trace_id}")
+                raise HTTPException(status_code=404, detail="Trace not found")
             except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
+                logger.error(f"Error getting trace {trace_id}: {e}", exc_info=True)
+                raise HTTPException(status_code=500, detail="Internal server error")
 
         @app.get("/api/stats")
         async def get_stats() -> Dict[str, Any]:
             try:
                 return self._handle_stats()
             except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
+                logger.error(f"Error getting stats: {e}", exc_info=True)
+                raise HTTPException(status_code=500, detail="Internal server error")
 
         # Static file serving for React UI
         if self.ui_dist_path.exists():
@@ -213,6 +226,15 @@ class LocalServer:
         """
         ui_available = self.ui_dist_path.exists()
 
+        logger.info("Starting Meerkat Local Server")
+        logger.info(f"API endpoint: http://{self.host}:{self.port}/api")
+        if ui_available:
+            logger.info(f"UI available at: http://{self.host}:{self.port}/")
+        else:
+            logger.warning("UI not available - run 'cd frontend && npm run build' to build")
+        logger.info(f"Database: {self.backend.db_path}")
+
+        # Still print user-facing message to console
         print(f"🦊 Meerkat Local Server")
         print(f"   API:  http://{self.host}:{self.port}/api")
         if ui_available:
@@ -254,6 +276,7 @@ class LocalServer:
         """Stop the server and cleanup resources."""
         self._should_stop.set()
         self.backend.close()
+        logger.info("Server stopped")
         print("Server stopped")
 
 
