@@ -210,6 +210,50 @@ class TestCLIStats:
         assert "Meerkat Statistics" in captured.out
         assert "Traces:" in captured.out
 
+    def test_stats_with_data(
+        self, temp_db: str, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Test stats command displays data correctly."""
+        from meerkat.local.backend import LocalBackend
+        from meerkat.cli import main
+
+        # Create test data
+        backend = LocalBackend(db_path=temp_db)
+
+        # Create 3 traces
+        trace1 = backend.create_trace(name="Trace 1", input_data={"test": "1"})
+        backend.add_span(trace_id=trace1, span_type="llm", name="Span 1")
+        backend.add_span(trace_id=trace1, span_type="tool", name="Span 2")
+
+        trace2 = backend.create_trace(name="Trace 2", input_data={"test": "2"})
+        backend.add_span(trace_id=trace2, span_type="llm", name="Span 3")
+
+        trace3 = backend.create_trace(name="Trace 3", input_data={"test": "3"})
+
+        backend.flush()
+        backend.close()
+
+        # Mock Path.home to return temp directory
+        with patch("meerkat.cli.Path.home") as mock_home:
+            mock_home.return_value = Path(temp_db).parent
+            # Rename temp db to expected name
+            expected_db = Path(temp_db).parent / ".meerkat" / "meerkat.db"
+            expected_db.parent.mkdir(exist_ok=True)
+            Path(temp_db).rename(expected_db)
+
+            try:
+                sys.argv = ["meerkat", "stats"]
+                main()
+
+                captured = capsys.readouterr()
+                assert "Meerkat Statistics" in captured.out
+                assert "Traces:" in captured.out and "3" in captured.out
+                assert "Spans:" in captured.out and "3" in captured.out
+
+            finally:
+                # Cleanup
+                expected_db.unlink(missing_ok=True)
+
 
 class TestCLIClean:
     """Test 'meerkat clean' command."""
@@ -245,6 +289,183 @@ class TestCLIClean:
         assert exc_info.value.code == 1
         captured = capsys.readouterr()
         assert "Invalid days value" in captured.out
+
+    def test_clean_actually_deletes_traces(
+        self, temp_db: str, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Test clean command actually deletes old traces."""
+        from meerkat.local.backend import LocalBackend
+        from meerkat.cli import main
+        import sqlite3
+        from datetime import datetime, timedelta
+
+        # Create test data with different ages
+        backend = LocalBackend(db_path=temp_db)
+
+        # Create old trace (60 days ago)
+        old_trace_id = backend.create_trace(
+            name="Old Trace", input_data={"test": "old"}
+        )
+        backend.add_span(
+            trace_id=old_trace_id, span_type="llm", name="Old Span"
+        )
+
+        # Create recent trace (10 days ago)
+        recent_trace_id = backend.create_trace(
+            name="Recent Trace", input_data={"test": "recent"}
+        )
+        backend.add_span(
+            trace_id=recent_trace_id, span_type="llm", name="Recent Span"
+        )
+
+        backend.flush()
+        backend.close()
+
+        # Manually update timestamps to simulate old data
+        conn = sqlite3.connect(temp_db)
+        cursor = conn.cursor()
+
+        # Set old trace to 60 days ago
+        old_date = (datetime.now() - timedelta(days=60)).isoformat()
+        cursor.execute(
+            "UPDATE traces SET created_at = ? WHERE id = ?",
+            (old_date, old_trace_id),
+        )
+
+        # Set recent trace to 10 days ago
+        recent_date = (datetime.now() - timedelta(days=10)).isoformat()
+        cursor.execute(
+            "UPDATE traces SET created_at = ? WHERE id = ?",
+            (recent_date, recent_trace_id),
+        )
+
+        conn.commit()
+        conn.close()
+
+        # Mock Path.home to return temp directory
+        with patch("meerkat.cli.Path.home") as mock_home:
+            mock_home.return_value = Path(temp_db).parent
+            # Rename temp db to expected name
+            expected_db = Path(temp_db).parent / ".meerkat" / "meerkat.db"
+            expected_db.parent.mkdir(exist_ok=True)
+            Path(temp_db).rename(expected_db)
+
+            try:
+                # Run clean with 30 days threshold
+                sys.argv = ["meerkat", "clean", "--days", "30"]
+                main()
+
+                captured = capsys.readouterr()
+                assert "Deleted 1 traces and 1 spans" in captured.out
+
+                # Verify only old trace was deleted
+                conn = sqlite3.connect(str(expected_db))
+                cursor = conn.cursor()
+
+                cursor.execute("SELECT COUNT(*) FROM traces")
+                assert cursor.fetchone()[0] == 1
+
+                cursor.execute("SELECT id FROM traces")
+                remaining_trace = cursor.fetchone()[0]
+                assert remaining_trace == recent_trace_id
+
+                cursor.execute("SELECT COUNT(*) FROM spans")
+                assert cursor.fetchone()[0] == 1
+
+                conn.close()
+
+            finally:
+                # Cleanup
+                expected_db.unlink(missing_ok=True)
+
+    def test_clean_no_old_traces(
+        self, temp_db: str, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Test clean command when no old traces exist."""
+        from meerkat.local.backend import LocalBackend
+        from meerkat.cli import main
+
+        # Create only recent traces
+        backend = LocalBackend(db_path=temp_db)
+        backend.create_trace(name="Recent Trace", input_data={"test": "data"})
+        backend.flush()
+        backend.close()
+
+        # Mock Path.home to return temp directory
+        with patch("meerkat.cli.Path.home") as mock_home:
+            mock_home.return_value = Path(temp_db).parent
+            # Rename temp db to expected name
+            expected_db = Path(temp_db).parent / ".meerkat" / "meerkat.db"
+            expected_db.parent.mkdir(exist_ok=True)
+            Path(temp_db).rename(expected_db)
+
+            try:
+                sys.argv = ["meerkat", "clean", "--days", "30"]
+                main()
+
+                captured = capsys.readouterr()
+                assert "No traces older than 30 days found" in captured.out
+
+            finally:
+                # Cleanup
+                expected_db.unlink(missing_ok=True)
+
+    def test_clean_no_database_exists(self, capsys: pytest.CaptureFixture) -> None:
+        """Test clean command when database doesn't exist."""
+        from meerkat.cli import main
+        import tempfile
+
+        # Mock Path.home to point to a directory without database
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch("meerkat.cli.Path.home") as mock_home:
+                mock_home.return_value = Path(tmpdir)
+
+                sys.argv = ["meerkat", "clean", "--days", "30"]
+                main()
+
+                captured = capsys.readouterr()
+                assert "No database found. Nothing to clean." in captured.out
+
+    def test_clean_database_error(
+        self, temp_db: str, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Test clean command handles database errors gracefully."""
+        from meerkat.local.backend import LocalBackend
+        from meerkat.cli import main
+        import sqlite3
+
+        # Create test database
+        backend = LocalBackend(db_path=temp_db)
+        backend.create_trace(name="Test", input_data={})
+        backend.flush()
+        backend.close()
+
+        # Mock Path.home to return temp directory
+        with patch("meerkat.cli.Path.home") as mock_home:
+            mock_home.return_value = Path(temp_db).parent
+            # Rename temp db to expected name
+            expected_db = Path(temp_db).parent / ".meerkat" / "meerkat.db"
+            expected_db.parent.mkdir(exist_ok=True)
+            Path(temp_db).rename(expected_db)
+
+            try:
+                # Corrupt the database to force an error
+                # Write invalid data to make it unreadable
+                with open(expected_db, "wb") as f:
+                    f.write(b"CORRUPTED DATABASE")
+
+                # Run clean - should handle error gracefully
+                with pytest.raises(SystemExit) as exc_info:
+                    sys.argv = ["meerkat", "clean", "--days", "30"]
+                    main()
+
+                assert exc_info.value.code == 1
+                captured = capsys.readouterr()
+                assert "Error cleaning database" in captured.out
+
+            finally:
+                # Cleanup
+                expected_db.unlink(missing_ok=True)
 
 
 class TestCLIUI:
