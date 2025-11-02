@@ -63,13 +63,13 @@ class LocalServer:
             db_path = str(Path.home() / ".meerkat" / "meerkat.db")
         self.backend = LocalBackend(db_path=db_path, buffer_size=1)  # No buffering for reads
 
+        # UI dist path (needed by _create_app)
+        self.ui_dist_path = Path(__file__).parent / "ui" / "dist"
+
         # Create FastAPI app
         self.app = self._create_app()
         self._server_thread: Optional[threading.Thread] = None
         self._should_stop = threading.Event()
-
-        # UI dist path
-        self.ui_dist_path = Path(__file__).parent / "ui" / "dist"
 
     def _handle_health(self) -> Dict[str, str]:
         """Handle health check endpoint."""
