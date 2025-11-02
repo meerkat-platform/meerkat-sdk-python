@@ -619,3 +619,74 @@ class TestServerThreading:
         assert len(server_threads) == 1
 
         server.stop()
+
+
+class TestServerCoverageEdgeCases:
+    """Test edge cases to improve diff coverage."""
+
+    def test_server_without_db_path_uses_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test server uses default db path when none provided (line 59)."""
+        import tempfile
+        from pathlib import Path
+
+        # Create a temporary directory to act as home
+        with tempfile.TemporaryDirectory() as temp_home:
+            temp_home_path = Path(temp_home)
+            monkeypatch.setattr(Path, "home", lambda: temp_home_path)
+
+            # Create .meerkat directory
+            meerkat_dir = temp_home_path / ".meerkat"
+            meerkat_dir.mkdir(parents=True, exist_ok=True)
+
+            # Create server without db_path (should use default)
+            server = LocalServer()
+
+            # Verify it used the default path
+            expected_path = temp_home_path / ".meerkat" / "meerkat.db"
+            assert str(server.backend.db_path) == str(expected_path)
+
+            # Cleanup
+            server.backend.close()
+
+    def test_stats_endpoint_handles_exceptions(self, temp_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test stats endpoint handles database errors (lines 163-164)."""
+        from fastapi.testclient import TestClient
+
+        server = LocalServer(db_path=temp_db)
+        client = TestClient(server.app)
+
+        # Mock _handle_stats to raise an exception
+        def mock_handle_stats() -> None:
+            raise RuntimeError("Database connection failed")
+
+        monkeypatch.setattr(server, "_handle_stats", mock_handle_stats)
+
+        # Request should return 500 error
+        response = client.get("/api/stats")
+        assert response.status_code == 500
+        assert "Database connection failed" in response.json()["detail"]
+
+
+class TestServerImportError:
+    """Test server behavior when FastAPI not available."""
+
+    def test_server_raises_import_error_without_fastapi(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test server raises ImportError when FastAPI not installed (line 49)."""
+        import meerkat.local.server as server_module
+
+        # Store original FASTAPI_AVAILABLE value
+        original_available = server_module.FASTAPI_AVAILABLE
+
+        try:
+            # Set FASTAPI_AVAILABLE to False to simulate missing dependency
+            monkeypatch.setattr(server_module, "FASTAPI_AVAILABLE", False)
+
+            # Now creating a LocalServer should raise ImportError
+            with pytest.raises(ImportError) as exc_info:
+                server_module.LocalServer(db_path=":memory:")
+
+            assert "FastAPI and uvicorn are required" in str(exc_info.value)
+            assert "pip install 'meerkat-ai[server]'" in str(exc_info.value)
+        finally:
+            # Restore original value
+            monkeypatch.setattr(server_module, "FASTAPI_AVAILABLE", original_available)

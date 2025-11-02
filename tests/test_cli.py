@@ -146,6 +146,55 @@ class TestCLIShow:
 
         assert exc_info.value.code == 1
 
+    def test_show_existing_trace(
+        self, temp_db: str, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Test show command displays trace details successfully."""
+        from meerkat.local.backend import LocalBackend
+        from meerkat.cli import main
+
+        # Create test trace with full details
+        backend = LocalBackend(db_path=temp_db)
+        trace_id = backend.create_trace(
+            name="Test Trace",
+            input_data={"query": "test"},
+            tags=["test", "example"]
+        )
+        span_id = backend.add_span(
+            trace_id=trace_id,
+            span_type="llm",
+            name="OpenAI Call"
+        )
+        backend.update_trace(
+            trace_id=trace_id,
+            output_data={"result": "success"}
+        )
+        backend.flush()
+        backend.close()
+
+        # Mock Path.home to return temp directory
+        with patch("meerkat.cli.Path.home") as mock_home:
+            mock_home.return_value = Path(temp_db).parent
+            # Rename temp db to expected name
+            expected_db = Path(temp_db).parent / ".meerkat" / "meerkat.db"
+            expected_db.parent.mkdir(exist_ok=True)
+            Path(temp_db).rename(expected_db)
+
+            try:
+                sys.argv = ["meerkat", "show", trace_id]
+                main()
+
+                captured = capsys.readouterr()
+                assert "Trace Details" in captured.out
+                assert "Test Trace" in captured.out
+                assert trace_id in captured.out
+                assert "Success" in captured.out
+                assert "Spans" in captured.out
+                assert "OpenAI Call" in captured.out
+            finally:
+                # Cleanup
+                expected_db.unlink(missing_ok=True)
+
 
 class TestCLIStats:
     """Test 'meerkat stats' command."""
