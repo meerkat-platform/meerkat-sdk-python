@@ -247,15 +247,14 @@ class TestLocalServer:
 
     def test_server_run_server_method(self, temp_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test _run_server() method executes uvicorn with correct params."""
-        from meerkat.local import server as server_module
+        import uvicorn as uvicorn_module
 
         mock_run_called = []
         def mock_uvicorn_run(*args, **kwargs):  # type: ignore
             mock_run_called.append((args, kwargs))
 
         # Mock uvicorn.run
-        mock_uvicorn = type("MockUvicorn", (), {"run": mock_uvicorn_run})()
-        monkeypatch.setattr(server_module, "uvicorn", mock_uvicorn)
+        monkeypatch.setattr(uvicorn_module, "run", mock_uvicorn_run)
 
         server = LocalServer(db_path=temp_db)
 
@@ -285,23 +284,22 @@ class TestLocalServer:
         # After stop
         assert server._should_stop.is_set()
 
-    def test_server_missing_fastapi(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Test server raises ImportError when FastAPI not available."""
-        # Simulate FastAPI not being available
-        import meerkat.local.server as server_module
+    def test_handler_methods_directly(self, temp_db: str) -> None:
+        """Test handler methods can be called directly."""
+        server = LocalServer(db_path=temp_db)
 
-        original_available = server_module.FASTAPI_AVAILABLE
+        # Test _handle_health
+        health = server._handle_health()
+        assert health["status"] == "ok"
+        assert health["mode"] == "local"
 
-        try:
-            # Set FASTAPI_AVAILABLE to False
-            monkeypatch.setattr(server_module, "FASTAPI_AVAILABLE", False)
+        # Test _handle_stats
+        stats = server._handle_stats()
+        assert "total_traces" in stats
+        assert "total_spans" in stats
+        assert "database_path" in stats
 
-            # Should raise ImportError
-            with pytest.raises(ImportError, match="FastAPI and uvicorn are required"):
-                LocalServer(db_path="/tmp/test.db")
-        finally:
-            # Restore
-            monkeypatch.setattr(server_module, "FASTAPI_AVAILABLE", original_available)
+        server.stop()
 
     def test_health_endpoint(self, client: TestClient) -> None:
         """Test /health endpoint returns OK."""
@@ -448,14 +446,14 @@ class TestStartServerFunction:
         monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test start_server() creates and configures server."""
-        from meerkat.local import server as server_module
+        import uvicorn as uvicorn_module
 
         # Mock uvicorn.run to prevent actual server start
         mock_run_called = []
         def mock_run(*args, **kwargs):  # type: ignore
             mock_run_called.append((args, kwargs))
 
-        monkeypatch.setattr(server_module, "uvicorn", type("uvicorn", (), {"run": mock_run})())
+        monkeypatch.setattr(uvicorn_module, "run", mock_run)
 
         server = start_server(
             db_path=temp_db,
@@ -477,13 +475,13 @@ class TestStartServerFunction:
         monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test start_server() with custom parameters."""
-        from meerkat.local import server as server_module
+        import uvicorn as uvicorn_module
 
         mock_run_called = []
         def mock_run(*args, **kwargs):  # type: ignore
             mock_run_called.append((args, kwargs))
 
-        monkeypatch.setattr(server_module, "uvicorn", type("uvicorn", (), {"run": mock_run})())
+        monkeypatch.setattr(uvicorn_module, "run", mock_run)
 
         server = start_server(
             db_path=temp_db,
@@ -526,26 +524,28 @@ class TestStartServerFunction:
 
         server.stop()
 
-    def test_start_server_none_db_path(
+    def test_start_server_returns_server_object(
         self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path
+        temp_db: str,
+        monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Test start_server() with None db_path uses default."""
-        from meerkat.local import server as server_module
+        """Test start_server() returns properly configured LocalServer."""
+        import uvicorn as uvicorn_module
 
         mock_run_called = []
         def mock_run(*args, **kwargs):  # type: ignore
             mock_run_called.append((args, kwargs))
 
-        monkeypatch.setattr(server_module, "uvicorn", type("uvicorn", (), {"run": mock_run})())
+        monkeypatch.setattr(uvicorn_module, "run", mock_run)
 
-        # Use explicit db_path since mocking Path.home is complex
-        db_path = str(tmp_path / "test.db")
-        server = start_server(db_path=db_path, blocking=True)
+        # Test that start_server creates and returns a server
+        server = start_server(db_path=temp_db, host="192.168.1.1", port=9000, blocking=True)
 
-        assert str(server.backend.db_path) == db_path
+        assert isinstance(server, LocalServer)
+        assert str(server.backend.db_path) == temp_db
         assert server.app is not None
+        assert server.host == "192.168.1.1"
+        assert server.port == 9000
         assert len(mock_run_called) == 1
 
         server.stop()

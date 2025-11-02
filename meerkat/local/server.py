@@ -64,6 +64,53 @@ class LocalServer:
         self._server_thread: Optional[threading.Thread] = None
         self._should_stop = threading.Event()
 
+    def _handle_health(self) -> Dict[str, str]:
+        """Handle health check endpoint."""
+        return {"status": "ok", "mode": "local"}
+
+    def _handle_list_traces(
+        self, limit: int, offset: int, filters: Optional[str]
+    ) -> Dict[str, Any]:
+        """Handle list traces endpoint."""
+        import json
+        filter_dict = json.loads(filters) if filters else None
+
+        traces = self.backend.list_traces(
+            limit=limit,
+            offset=offset,
+            filters=filter_dict,
+        )
+
+        return {
+            "traces": traces,
+            "limit": limit,
+            "offset": offset,
+            "count": len(traces),
+        }
+
+    def _handle_get_trace(self, trace_id: str) -> Dict[str, Any]:
+        """Handle get trace by ID endpoint."""
+        return self.backend.get_trace(trace_id)
+
+    def _handle_stats(self) -> Dict[str, Any]:
+        """Handle stats endpoint."""
+        cursor = self.backend.conn.cursor()
+
+        cursor.execute(
+            "SELECT COUNT(*) FROM traces WHERE project_id = ?",
+            (self.backend.project_id,)
+        )
+        total_traces = cursor.fetchone()[0]
+
+        cursor.execute("SELECT COUNT(*) FROM spans")
+        total_spans = cursor.fetchone()[0]
+
+        return {
+            "total_traces": total_traces,
+            "total_spans": total_spans,
+            "database_path": str(self.backend.db_path),
+        }
+
     def _create_app(self) -> "FastAPI":
         """Create and configure FastAPI application."""
         app = FastAPI(
@@ -84,8 +131,7 @@ class LocalServer:
         # Health check endpoint
         @app.get("/health")
         async def health_check() -> Dict[str, str]:
-            """Health check endpoint."""
-            return {"status": "ok", "mode": "local"}
+            return self._handle_health()
 
         # Get all traces
         @app.get("/api/traces")
@@ -94,54 +140,16 @@ class LocalServer:
             offset: int = Query(0, ge=0),
             filters: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """
-            List traces with pagination.
-
-            Args:
-                limit: Maximum number of traces to return (1-1000).
-                offset: Number of traces to skip.
-                filters: JSON-encoded filter criteria (optional).
-
-            Returns:
-                Dictionary with traces list and metadata.
-            """
             try:
-                import json
-                filter_dict = json.loads(filters) if filters else None
-
-                traces = self.backend.list_traces(
-                    limit=limit,
-                    offset=offset,
-                    filters=filter_dict,
-                )
-
-                return {
-                    "traces": traces,
-                    "limit": limit,
-                    "offset": offset,
-                    "count": len(traces),
-                }
+                return self._handle_list_traces(limit, offset, filters)
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
 
         # Get single trace by ID
         @app.get("/api/traces/{trace_id}")
         async def get_trace(trace_id: str) -> Dict[str, Any]:
-            """
-            Get a single trace by ID.
-
-            Args:
-                trace_id: Trace ID to retrieve.
-
-            Returns:
-                Trace data with spans.
-
-            Raises:
-                HTTPException: If trace not found.
-            """
             try:
-                trace = self.backend.get_trace(trace_id)
-                return trace
+                return self._handle_get_trace(trace_id)
             except ValueError as e:
                 raise HTTPException(status_code=404, detail=str(e))
             except Exception as e:
@@ -150,25 +158,8 @@ class LocalServer:
         # Get server stats
         @app.get("/api/stats")
         async def get_stats() -> Dict[str, Any]:
-            """Get database statistics."""
             try:
-                # Count traces and spans directly from database
-                cursor = self.backend.conn.cursor()
-
-                cursor.execute(
-                    "SELECT COUNT(*) FROM traces WHERE project_id = ?",
-                    (self.backend.project_id,)
-                )
-                total_traces = cursor.fetchone()[0]
-
-                cursor.execute("SELECT COUNT(*) FROM spans")
-                total_spans = cursor.fetchone()[0]
-
-                return {
-                    "total_traces": total_traces,
-                    "total_spans": total_spans,
-                    "database_path": str(self.backend.db_path),
-                }
+                return self._handle_stats()
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
 
