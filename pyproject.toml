@@ -107,8 +107,9 @@ Issues = "https://github.com/meerkat-ai/meerkat-sdk-python/issues"
 [project.scripts]
 meerkat = "meerkat.cli:main"
 
-[tool.setuptools]
-packages = ["meerkat"]
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["meerkat*"]
 
 [tool.setuptools.package-data]
 meerkat = ["py.typed", "local/ui/**/*"]
