@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "meerkat-ai"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 description = "Observability, evaluation and optimization platform for LLM applications and AI agents"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -107,8 +107,9 @@ Issues = "https://github.com/meerkat-ai/meerkat-sdk-python/issues"
 [project.scripts]
 meerkat = "meerkat.cli:main"
 
-[tool.setuptools]
-packages = ["meerkat"]
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["meerkat*"]
 
 [tool.setuptools.package-data]
 meerkat = ["py.typed", "local/ui/**/*"]

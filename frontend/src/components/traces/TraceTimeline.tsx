@@ -50,6 +50,8 @@ export function TraceTimeline({ spans, totalDuration }: TraceTimelineProps) {
         return 'bg-purple-500';
       case 'chain':
         return 'bg-orange-500';
+      case 'node':
+        return 'bg-indigo-500';
       default:
         return 'bg-gray-500';
     }
@@ -110,16 +112,20 @@ export function TraceTimeline({ spans, totalDuration }: TraceTimelineProps) {
       {/* Type Legend */}
       <div className="flex flex-wrap gap-3 pt-2 border-t">
         <div className="flex items-center gap-1.5 text-xs">
+          <div className="h-2.5 w-2.5 rounded-sm bg-purple-500" />
+          <span className="text-muted-foreground">Agent</span>
+        </div>
+        <div className="flex items-center gap-1.5 text-xs">
+          <div className="h-2.5 w-2.5 rounded-sm bg-indigo-500" />
+          <span className="text-muted-foreground">Node</span>
+        </div>
+        <div className="flex items-center gap-1.5 text-xs">
           <div className="h-2.5 w-2.5 rounded-sm bg-blue-500" />
           <span className="text-muted-foreground">LLM</span>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
           <div className="h-2.5 w-2.5 rounded-sm bg-green-500" />
           <span className="text-muted-foreground">Tool</span>
-        </div>
-        <div className="flex items-center gap-1.5 text-xs">
-          <div className="h-2.5 w-2.5 rounded-sm bg-purple-500" />
-          <span className="text-muted-foreground">Agent</span>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
           <div className="h-2.5 w-2.5 rounded-sm bg-orange-500" />

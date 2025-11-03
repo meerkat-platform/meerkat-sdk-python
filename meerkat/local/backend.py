@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from meerkat.utils.serialization import make_serializable
+
 
 class LocalBackend:
     """
@@ -135,6 +137,28 @@ class LocalBackend:
 
         self.conn.commit()
 
+    @staticmethod
+    def _safe_json_dumps(obj: Any) -> Optional[str]:
+        """
+        Safely convert an object to JSON string.
+
+        Handles LangChain messages and other non-serializable objects.
+
+        Args:
+            obj: Object to serialize
+
+        Returns:
+            JSON string or None if obj is None
+        """
+        if obj is None:
+            return None
+
+        # Make object serializable first (handles LangChain messages, etc.)
+        serializable_obj = make_serializable(obj)
+
+        # Convert to JSON
+        return json.dumps(serializable_obj)
+
     def _start_flush_thread(self) -> None:
         """Start background thread for periodic flushing."""
         self._flush_thread = threading.Thread(target=self._flush_worker, daemon=True)
@@ -180,9 +204,9 @@ class LocalBackend:
                             trace_id,
                             self.project_id,
                             name,
-                            json.dumps(input_data) if input_data else None,
-                            json.dumps(metadata) if metadata else None,
-                            json.dumps(tags) if tags else None,
+                            self._safe_json_dumps(input_data),
+                            self._safe_json_dumps(metadata),
+                            self._safe_json_dumps(tags),
                             created_at,
                             created_at,
                         ),
@@ -217,7 +241,7 @@ class LocalBackend:
                         existing_metadata.update(new_metadata)
                         cursor.execute(
                             "UPDATE traces SET metadata = ? WHERE id = ?",
-                            (json.dumps(existing_metadata), trace_id),
+                            (self._safe_json_dumps(existing_metadata), trace_id),
                         )
 
                 elif operation_type == "add_span":
@@ -232,9 +256,9 @@ class LocalBackend:
                             trace_id,
                             name,
                             span_type,
-                            json.dumps(input_data) if input_data else None,
-                            json.dumps(output_data) if output_data else None,
-                            json.dumps(metadata) if metadata else None,
+                            self._safe_json_dumps(input_data),
+                            self._safe_json_dumps(output_data),
+                            self._safe_json_dumps(metadata),
                             created_at,
                         ),
                     )
@@ -268,7 +292,7 @@ class LocalBackend:
                         existing_metadata.update(new_metadata)
                         cursor.execute(
                             "UPDATE spans SET metadata = ? WHERE id = ?",
-                            (json.dumps(existing_metadata), span_id),
+                            (self._safe_json_dumps(existing_metadata), span_id),
                         )
 
             # Commit all operations at once
@@ -341,13 +365,22 @@ class LocalBackend:
         updates_dict: Dict[str, Any] = {}
 
         if output_data is not None:
-            updates_dict["output_data"] = json.dumps(output_data)
+            updates_dict["output_data"] = self._safe_json_dumps(output_data)
 
         if error is not None:
             updates_dict["error"] = error
 
+        # Extract duration_ms from metadata if present
         if metadata is not None:
-            updates_dict["metadata"] = json.dumps(metadata)
+            # Make a copy to avoid modifying the original
+            metadata_copy = metadata.copy()
+
+            # Extract duration_ms to dedicated column
+            if "duration_ms" in metadata_copy:
+                updates_dict["duration_ms"] = metadata_copy.pop("duration_ms")
+
+            # Store remaining metadata in JSON blob
+            updates_dict["metadata"] = self._safe_json_dumps(metadata_copy)
 
         updates_dict["updated_at"] = now
 
@@ -403,10 +436,10 @@ class LocalBackend:
         updates_dict: Dict[str, Any] = {}
 
         if output_data is not None:
-            updates_dict["output_data"] = json.dumps(output_data)
+            updates_dict["output_data"] = self._safe_json_dumps(output_data)
 
         if metadata is not None:
-            updates_dict["metadata"] = json.dumps(metadata)
+            updates_dict["metadata"] = self._safe_json_dumps(metadata)
 
         if not updates_dict:
             return
