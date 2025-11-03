@@ -6,7 +6,10 @@ import type { Trace } from '@/api/client';
 import { TraceHeader } from '@/components/traces/TraceHeader';
 import { TraceTimeline } from '@/components/traces/TraceTimeline';
 import { SpanList } from '@/components/traces/SpanList';
+import { SpanTree } from '@/components/traces/SpanTree';
 import { JsonViewer } from '@/components/traces/JsonViewer';
+import { GraphInfo } from '@/components/traces/GraphInfo';
+import { NodeExecutionPath } from '@/components/traces/NodeExecutionPath';
 
 export function TraceDetail() {
   const { traceId } = useParams<{ traceId: string }>();
@@ -14,6 +17,7 @@ export function TraceDetail() {
   const [trace, setTrace] = useState<Trace | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'tree'>('list');
 
   useEffect(() => {
     if (traceId) {
@@ -123,6 +127,21 @@ export function TraceDetail() {
       {/* Trace Header */}
       <TraceHeader trace={trace} />
 
+      {/* Graph Info Section (LangGraph metadata) */}
+      <GraphInfo trace={trace} />
+
+      {/* Node Execution Path (for LangGraph traces) */}
+      {trace.spans?.some(s => s.span_type === 'node') && (
+        <div className="rounded-lg border bg-card p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+              Graph Execution Flow
+            </h3>
+          </div>
+          <NodeExecutionPath trace={trace} />
+        </div>
+      )}
+
       {/* Input/Output Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {trace.input_data && (
@@ -158,11 +177,38 @@ export function TraceDetail() {
             <h3 className="text-lg font-semibold">
               Spans ({trace.spans.length})
             </h3>
-            <p className="text-sm text-muted-foreground">
-              Click on a span to see details
-            </p>
+
+            {/* View Mode Toggle */}
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setViewMode('list')}
+                className={`px-3 py-1.5 text-sm rounded-md transition-colors ${
+                  viewMode === 'list'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted hover:bg-muted/80'
+                }`}
+              >
+                📋 List View
+              </button>
+              <button
+                onClick={() => setViewMode('tree')}
+                className={`px-3 py-1.5 text-sm rounded-md transition-colors ${
+                  viewMode === 'tree'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted hover:bg-muted/80'
+                }`}
+              >
+                🌳 Tree View
+              </button>
+            </div>
           </div>
-          <SpanList spans={trace.spans} />
+
+          {/* Render based on view mode */}
+          {viewMode === 'list' ? (
+            <SpanList spans={trace.spans} />
+          ) : (
+            <SpanTree spans={trace.spans} />
+          )}
         </div>
       )}
 

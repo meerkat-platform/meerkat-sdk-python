@@ -15,6 +15,9 @@ export function TraceHeader({ trace }: TraceHeaderProps) {
     output: trace.spans?.reduce((sum, span) => sum + (span.tokens_output || 0), 0) || 0,
   };
 
+  // Check if updated_at is different from created_at
+  const hasUpdated = trace.updated_at && trace.updated_at !== trace.created_at;
+
   return (
     <div className="rounded-lg border bg-card p-6 space-y-4">
       {/* Title and Status */}
@@ -29,9 +32,16 @@ export function TraceHeader({ trace }: TraceHeaderProps) {
             <h2 className="text-2xl font-bold">{trace.name}</h2>
           </div>
 
-          <div className="flex items-center gap-2 text-sm text-muted-foreground font-mono">
-            <Hash className="h-3 w-3" />
-            <span>{trace.id}</span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground font-mono">
+              <Hash className="h-3 w-3" />
+              <span>{trace.id}</span>
+            </div>
+            {trace.project_id && (
+              <span className="px-2 py-0.5 bg-secondary text-secondary-foreground text-xs rounded">
+                Project: {trace.project_id}
+              </span>
+            )}
           </div>
         </div>
 
@@ -54,7 +64,7 @@ export function TraceHeader({ trace }: TraceHeaderProps) {
       )}
 
       {/* Metadata Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t">
+      <div className={`grid grid-cols-2 md:grid-cols-${hasUpdated ? '5' : '4'} gap-4 pt-4 border-t`}>
         <div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
             <Clock className="h-3 w-3" />
@@ -70,6 +80,16 @@ export function TraceHeader({ trace }: TraceHeaderProps) {
           </div>
           <p className="text-sm font-semibold">{formatAbsoluteTime(trace.created_at)}</p>
         </div>
+
+        {hasUpdated && (
+          <div>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
+              <Calendar className="h-3 w-3" />
+              <span>Updated</span>
+            </div>
+            <p className="text-sm font-semibold">{formatAbsoluteTime(trace.updated_at!)}</p>
+          </div>
+        )}
 
         <div>
           <div className="text-xs text-muted-foreground mb-1">Tokens</div>

@@ -370,8 +370,17 @@ class LocalBackend:
         if error is not None:
             updates_dict["error"] = error
 
+        # Extract duration_ms from metadata if present
         if metadata is not None:
-            updates_dict["metadata"] = self._safe_json_dumps(metadata)
+            # Make a copy to avoid modifying the original
+            metadata_copy = metadata.copy()
+
+            # Extract duration_ms to dedicated column
+            if "duration_ms" in metadata_copy:
+                updates_dict["duration_ms"] = metadata_copy.pop("duration_ms")
+
+            # Store remaining metadata in JSON blob
+            updates_dict["metadata"] = self._safe_json_dumps(metadata_copy)
 
         updates_dict["updated_at"] = now
 
